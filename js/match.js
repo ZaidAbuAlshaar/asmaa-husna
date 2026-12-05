@@ -194,6 +194,17 @@ export class Session {
 
   resetStreams() { this.streams.clear(); }
 
+  // وقت "عيدها ٧ مرات": الكلام اللي انقال بنعتبره مقروء، عشان التكرار ما يتحلّل كأسماء جديدة
+  markConsumed(key, transcript) {
+    const tokens = tokenize(transcript);
+    this.streams.set(key, { ptr: tokens.length, lastWord: tokens.slice(-1).join(''), lastLen: tokens.length ? 1 : 0 });
+  }
+
+  // كم مرة انقال الاسم k بهاد النص (مع أو بدون ال، أو بفرق حرف)
+  static countName(k, transcript) {
+    return analyze(tokenize(transcript), { expected: [k] }).filter((x) => x.kind === 'name' && x.idx === k).length;
+  }
+
   // key = رقم النتيجة من التعرّف على الصوت؛ النص ممكن يكبر ويتعدّل لحد ما يصير final
   feed(key, transcript, isFinal) {
     const tokens = tokenize(transcript);
@@ -225,15 +236,22 @@ export class Session {
     // بعد كل اسم بينحسب، الاسم المتوقّع بيتغيّر — فبنعيد التحليل
     for (let guard = 0; guard < 300; guard++) {
       const ctx = this.ctx();
-      const sig = analyze(tokens, ctx).filter((x) => x.kind !== 'neutral');
+      // بنحلّل من قبل آخر نقطة بشوي بس (مش من أول الكلام) — عشان يضل سريع لو الكلام طويل
+      const base = Math.max(0, ptr - 6);
+      const sig = analyze(tokens.slice(base), ctx).filter((x) => x.kind !== 'neutral')
+        .map((x) => ({ ...x, start: x.start + base, end: x.end + base }));
       let commit = null;
       for (let s = 0; s < sig.length; s++) {
         const it = sig[s];
         if (it.start < ptr || !nameish(it)) continue;
         if (it.end >= pendingFrom) break;
-        const stable = isFinal || it.end < lastTok; // الكلمة الأخيرة ممكن تتغيّر، نستنّاها
-        if (!stable) break;
         const prev = sig[s - 1], next = sig[s + 1];
+        // الكلمة الأخيرة ممكن تتغيّر، فبنستنّاها — إلا إذا كانت بالزبط الاسم اللي عليه الدور
+        // وقبلها اسم: هاد بيخلّي الاسم يبيّن فوراً للي بيحكي بسرعة أو بيوقف بعده
+        const fast = it.kind === 'name' && it.exact && !it.bare && it.start === it.end &&
+          it.idx === this.target() && isName(prev);
+        const stable = isFinal || it.end < lastTok || fast;
+        if (!stable) break;
         const alone = sig.length === 1 && isFinal;
         let ok;
         const seq = (isName(prev) && Math.abs(prev.idx - it.idx) === 1) ||

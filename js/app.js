@@ -30,6 +30,9 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { saved = {}; }
 let slipIdx = new Set(saved.slipIdx || []);
 let hintLevel = 0, lastProgress = Date.now(), lastTarget = -1, reminderI = saved.reminderI || 0;
+// "عيدها ٧ مرات": لما يعلق، بنعطيه الاسم وبيكرّره ٧ مرات بصوته قبل ما يكمّل
+const DRILL_N = 7;
+let drill = null; // { t, base: Map(key→عدد قبل البداية), best: Map(key→أعلى عدد), taps }
 
 const session = new Session(saved.session, {
   reveal(k, { slip }) {
@@ -104,7 +107,11 @@ function paint(fresh = -1) {
   if (t !== lastTarget && t >= 0) {
     lastTarget = t;
     hideHint();
-    nodes[t].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // بنحرّك الشاشة بس لما الاسم يطلع برّا النص — عشان اللي بيحكي بسرعة ما تضل الشاشة تنط
+    const r = nodes[t].getBoundingClientRect(), c = namesEl.getBoundingClientRect();
+    if (r.top < c.top + c.height * 0.15 || r.bottom > c.top + c.height * 0.7) {
+      nodes[t].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   }
 }
 
@@ -153,14 +160,64 @@ function showHint(level) {
 function hideHint() { $('hint').hidden = true; hintLevel = 0; }
 
 setInterval(() => {
-  if (mode !== 'main' || !want || overlayOpen()) return;
+  if (mode !== 'main' || !want || overlayOpen() || drill) return;
   const idle = (Date.now() - lastProgress) / 1000;
   if (idle > 8 && hintLevel < 1) showHint(1);
   else if (idle > 16 && hintLevel < 2) showHint(2);
+  else if (idle > 25 && hintLevel >= 2) startDrill(session.target()); // علق: بنعطيه الجواب
 }, 1000);
 
-$('btn-hint').onclick = () => showHint(Math.min(hintLevel + 1, 2));
-$('btn-show').onclick = () => showHint(3);
+$('btn-hint').onclick = () => { if (!drill) showHint(Math.min(hintLevel + 1, 2)); };
+$('btn-show').onclick = () => { if (!drill) startDrill(session.target()); };
+
+// ---------- عيدها ٧ مرات ----------
+let seen = new Map(); // آخر نص لكل نتيجة من المايك الحالي
+function drillCount() {
+  let n = drill.taps;
+  for (const v of drill.best.values()) n += v;
+  return Math.min(n, DRILL_N);
+}
+function paintDrill(n) {
+  $('drill-dots').querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < n));
+}
+function startDrill(t) {
+  if (t < 0 || drill) return;
+  hideHint();
+  session.hints++; persist();
+  drill = { t, base: new Map(), best: new Map(), taps: 0 };
+  for (const [k, tr] of seen) drill.base.set(k, Session.countName(t, tr));
+  $('drill-name').textContent = NAMES[t].n;
+  $('drill-label').textContent = manual ? `قولها ${toAr(DRILL_N)} مرات، واكبس العين مع كل مرة` : `عيدها ${toAr(DRILL_N)} مرات بصوتك، وبعدين كمّل`;
+  $('drill').classList.remove('done');
+  paintDrill(0);
+  $('drill').hidden = false;
+  lastProgress = Date.now();
+}
+function drillHear(key, tr) {
+  const c = Math.max(0, Session.countName(drill.t, tr) - (drill.base.get(key) || 0));
+  drill.best.set(key, Math.max(drill.best.get(key) || 0, c));
+  drillStep();
+}
+function drillStep() {
+  const n = drillCount();
+  paintDrill(n);
+  lastProgress = Date.now();
+  if (n >= DRILL_N) endDrill(true);
+}
+function endDrill(reveal) {
+  if (!drill) return;
+  const t = drill.t;
+  drill = null;
+  // الكلام اللي انقال وقت التكرار ما بينحسب أسماء جديدة
+  for (const [k, tr] of seen) session.markConsumed(k, tr);
+  pending.clear();
+  if (!reveal) { $('drill').hidden = true; return; }
+  $('drill').classList.add('done');
+  $('drill-label').textContent = 'ممتاز! كمّل من بعده';
+  if (!session.revealed.has(t)) session.say(t, '');
+  setTimeout(() => { if (!drill) $('drill').hidden = true; }, 1600);
+}
+$('drill-skip').onclick = () => endDrill(true);
 
 // ---------- التعرّف على الصوت ----------
 let rec = null, want = false, sid = 0, mode = 'main', restarts = [], wakeLock = null;
@@ -214,6 +271,7 @@ function startRec() {
   want = true;
   const my = ++sid;
   session.resetStreams();
+  seen = new Map();
   let started = false;
   const r = new SR();
   r.lang = LANGS[langIdx];
@@ -231,6 +289,8 @@ function startRec() {
       const tr = e.results[i][0].transcript;
       const key = `${my}:${i}`;
       tail = tr;
+      seen.set(key, tr);
+      if (drill) { drillHear(key, tr); session.markConsumed(key, tr); continue; }
       session.feed(key, tr, e.results[i].isFinal);
       if (e.results[i].isFinal) pending.delete(key); else pending.set(key, tr);
       if (!want) break; // وقف بسبب اسم غلط
@@ -295,7 +355,7 @@ async function setMicUI(on) {
 }
 
 $('btn-mic').onclick = () => {
-  if (manual) { revealNext(); return; }
+  if (manual) { if (drill) { drill.taps++; drillStep(); } else revealNext(); return; }
   if (want) { flushPending(); stopRec(); status('وقّفت. اكبس لتكمل'); }
   else { lastProgress = Date.now(); status(''); startRec(); }
 };
@@ -385,8 +445,10 @@ $('stop-show').onclick = () => {
   $('stop-target').classList.remove('blur');
 };
 $('stop-go').onclick = () => {
+  const shown = !$('stop-target').classList.contains('blur');
   $('stop').hidden = true;
   lastProgress = Date.now();
+  if (shown) { session.hints--; startDrill(session.target()); } // الاسم انحسب تلميح مرة وحدة بس
   if (!manual) startRec();
 };
 
@@ -421,8 +483,8 @@ $('m-test').onclick = () => {
 
 // ---------- التذكير اليومي ----------
 const PUSH_TEXT = {
-  on: 'التذكير شغّال: رسالة كل يوم الساعة ٩ بالليل، إلا إذا حفظت بهداك اليوم.',
-  off: 'رسالة تشجيع كل يوم الساعة ٩ بالليل، إلا إذا حفظت بهداك اليوم.',
+  on: 'التذكير شغّال: ٣ رسائل باليوم — الصبح، بعد العصر، وبعد العشاء.',
+  off: '٣ رسائل تشجيع باليوم: الصبح، بعد العصر، وبعد العشاء.',
   install: 'عشان يوصلك التذكير، لازم تضيف التطبيق عالشاشة الرئيسية: من Safari اكبس زر المشاركة ⬆︎ ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.',
   denied: 'الإشعارات مسكّرة لهاد التطبيق. فعّلها من الإعدادات ← الإشعارات ← الأسماء الحسنى، وارجع هون.',
   unsupported: 'هاد المتصفح ما بيدعم الإشعارات. على الآيفون بدها iOS ١٦٫٤ أو أحدث.',
@@ -483,6 +545,7 @@ $('m-push-test').onclick = async () => {
 
 function restartAll() {
   stopRec();
+  endDrill(false);
   session.load(null);
   slipIdx = new Set();
   lastTarget = -1;
@@ -519,7 +582,12 @@ let simN = 0;
 function simSay(text) {
   const toks = text.trim().split(/\s+/);
   const key = `sim:${++simN}`;
-  for (let n = 1; n <= toks.length; n++) session.feed(key, toks.slice(0, n).join(' '), n === toks.length);
+  for (let n = 1; n <= toks.length; n++) {
+    const tr = toks.slice(0, n).join(' ');
+    seen.set(key, tr);
+    if (drill) { drillHear(key, tr); session.markConsumed(key, tr); continue; }
+    session.feed(key, tr, n === toks.length);
+  }
   $('heard').textContent = text;
 }
 if (new URLSearchParams(location.search).has('sim')) {

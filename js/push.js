@@ -1,4 +1,4 @@
-// التذكير اليومي: إشعار تشجيعي الساعة ٩ بالليل (بتوقيت عمّان) — بس للي ضاف التطبيق على الشاشة الرئيسية.
+// التذكير: ٣ إشعارات تشجيع باليوم (الصبح، بعد العصر، بعد العشاء — بتوقيت عمّان) — بس للي ضاف التطبيق على الشاشة الرئيسية.
 // السيرفر (Vercel) بيعرف بس: عنوان الإشعارات للجهاز + كم اسم وصلت + آخر مرة حفظت. ما في أسماء ولا حسابات.
 const API = 'https://asmaa-husna-push.vercel.app/api';
 const VAPID = 'BCgxHWPPrXRWueiSMejEPSrzVbs58uHv2tAHTrOjk5LXm-WLDEVYIdHXQo3ykxyj4-Oqa9qQkjDKONq5bdIMkpg';
@@ -95,7 +95,7 @@ export function notePractice(count, practiced = true) {
   if (!st.endpoint) return; // التذكير مش مفعّل — ما في داعي نبعت إشي
   pendingCount = count;
   clearTimeout(timer);
-  timer = setTimeout(flush, 4000);
+  timer = setTimeout(flush, 20000); // مرة كل ٢٠ ثانية بالكثير — والباقي لما يسكّر التطبيق
 }
 
 // أول ما يفتح التطبيق: نرجّع نسجّل الاشتراك (لو السيرفر نسيه أو الجهاز غيّره)

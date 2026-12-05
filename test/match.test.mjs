@@ -228,6 +228,32 @@ const first5 = { revealed: [0, 1, 2, 3, 4], lastSaid: 4 };
   const r2 = run(['الله الرحمن الرحيم', 'منعم']);
   eq('bare wrong alone ignored', r2.log.wrongs, []);
 }
+// 23) سرعة: الاسم اللي عليه الدور بيبيّن فوراً (قبل ما تخلص الجملة)، ونص الكلمة ما بيبيّن إشي
+{
+  const s = new Session(null, {});
+  s.feed('a', 'الله الرحمن', false);
+  eq('fast: due name revealed on interim', [...s.revealed].sort(), [0, 1]);
+  s.feed('a', 'الله الرحمن الرح', false);
+  eq('fast: partial word not revealed', s.revealed.size, 2);
+  s.feed('a', 'الله الرحمن الرحيم', false);
+  eq('fast: completes on interim', s.revealed.has(2), true);
+  // اسم لحاله بدون اسم قبله: لسّا بنستنّى (فلترة الحكي)
+  const s2 = new Session(null, {});
+  s2.feed('b', 'السلام', false);
+  eq('fast: lone word waits', s2.revealed.size, 0);
+}
+// 24) العدّ للتكرار (عيدها ٧ مرات)
+{
+  const k = NAMES.findIndex((x) => x.n === 'المهيمن');
+  eq('count repeats', Session.countName(k, 'المهيمن المهيمن مهيمن يعني المهيمن'), 4);
+  const dj = NAMES.findIndex((x) => x.n.startsWith('ذو الجلال'));
+  eq('count multi-word repeats', Session.countName(dj, 'ذو الجلال والإكرام ذو الجلال والاكرام'), 2);
+  eq('count ignores other names', Session.countName(k, 'العزيز الجبار'), 0);
+  const s = new Session({ revealed: [0, 1, 2], lastSaid: 2 }, {});
+  s.markConsumed('c', 'الله الرحمن الرحيم الملك الملك الملك');
+  s.feed('c', 'الله الرحمن الرحيم الملك الملك الملك القدوس السلام', false);
+  eq('consumed words skipped, new ones counted', [...s.revealed].sort((a, b) => a - b), [0, 1, 2, 4, 5]);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
