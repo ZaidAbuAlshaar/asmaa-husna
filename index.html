@@ -108,9 +108,31 @@
 </section>
 
 <!-- خيارات -->
+<section id="quiz" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="quiz-q">
+  <div class="sheet">
+    <div id="quiz-kicker" class="muted">وقفت شوي؟ خلّينا نفكّر سوا</div>
+    <div id="quiz-q" class="quiz-q"></div>
+    <div id="quiz-opts" class="quiz-opts"></div>
+    <div id="quiz-msg" class="msg"></div>
+    <button id="quiz-idk" class="link">مش عارف</button>
+  </div>
+</section>
+
+<section id="warm" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="warm-title">
+  <div class="sheet">
+    <div id="warm-title" class="done-title">تسخين قبل ما تبلش</div>
+    <p id="warm-text" class="muted small-note"></p>
+    <div class="sheet-actions">
+      <button id="warm-no" class="btn">مش هسّا</button>
+      <button id="warm-go" class="btn btn-gold">يلا</button>
+    </div>
+  </div>
+</section>
+
 <section id="menu" class="overlay" hidden role="dialog" aria-modal="true">
   <div class="sheet">
     <button id="m-peek" class="btn wide">ورجيني كل الأسماء (٥ ثواني)</button>
+    <button id="m-weak" class="btn wide" hidden>تمرّن على الأسماء الصعبة</button>
     <button id="m-test" class="btn wide">جرّب المايك مرة ثانية</button>
     <button id="m-manual" class="btn wide">وضع بدون مايك</button>
     <div class="push-box">

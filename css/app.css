@@ -102,6 +102,21 @@ button { font-family: inherit; color: inherit; }
 .drill-dots i.on { background: var(--gold); transform: scale(1.15); }
 .drill.done .drill-label { color: var(--gold); }
 
+/* ---------- سؤال «شو اللي بعد…؟» ---------- */
+.quiz-q { font-size: 15px; line-height: 1.9; }
+.quiz-q b { font-family: var(--naskh); font-weight: 400; font-size: 24px; color: var(--gold); }
+.quiz-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+.opt { background: transparent; border: 0.5px solid #5A6862; color: var(--ink); border-radius: 14px; padding: 12px 6px;
+  font-family: var(--naskh); font-size: 22px; line-height: 1.4; cursor: pointer; min-height: 58px;
+  transition: border-color .2s ease, color .2s ease, background .2s ease, opacity .2s ease; -webkit-tap-highlight-color: transparent; }
+.opt.long { font-size: 17px; }
+.opt:active { transform: scale(.97); }
+.opt.right { border-color: var(--gold); color: var(--gold); background: rgba(201, 169, 97, .12); }
+.opt.wrong { border-color: var(--warn); color: var(--warn); animation: nudge .32s ease; }
+.opt.dim { opacity: .3; }
+@keyframes nudge { 0%, 100% { transform: translateX(0); } 30% { transform: translateX(-5px); } 70% { transform: translateX(4px); } }
+#quiz-msg.ok { color: var(--gold); }
+
 .bottom { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
 .mic-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .mic { width: 70px; height: 70px; border-radius: 50%; border: 1.5px solid var(--gold); background: transparent;

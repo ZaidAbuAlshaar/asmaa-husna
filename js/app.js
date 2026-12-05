@@ -1,5 +1,6 @@
 ﻿import { NAMES, PAIRS } from './names.js';
 import { Session, tokenize, normalize } from './match.js';
+import { questionFor, optionsFor, markStuck, markClean, hardest, localDay, startOfDay, spokenChoice } from './quiz.js';
 import { pushState, enablePush, disablePush, testPush, notePractice, resyncOnOpen, pushDev } from './push.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,10 +34,17 @@ let hintLevel = 0, lastProgress = Date.now(), lastTarget = -1, reminderI = saved
 // "عيدها ٧ مرات": لما يعلق، بنعطيه الاسم وبيكرّره ٧ مرات بصوته قبل ما يكمّل
 const DRILL_N = 7;
 let drill = null; // { t, base: Map(key→عدد قبل البداية), best: Map(key→أعلى عدد), taps }
+// الأسماء الصعبة: اللي علق فيها (بتضل محفوظة حتى لو عاد من الأول)
+let weak = saved.weak && typeof saved.weak === 'object' ? saved.weak : {};
+let warmDay = saved.warmDay || '';
+const helped = new Set(); // أسماء أخذ فيها مساعدة بهاي القعدة (تلميح/سؤال/تكرار)
+let quiz = null; // { t, opts, base: Map(key→[عدد لكل خيار]), locked, warm }
 
 const session = new Session(saved.session, {
   reveal(k, { slip }) {
     if (slip) slipIdx.add(k);
+    // قاله لحاله بدون أي مساعدة؟ اسم صعب بيقرب يطلع من القائمة
+    if (!manual && hintLevel === 0 && !helped.has(k)) markClean(weak, k);
     lastProgress = Date.now();
     hintLevel = 0;
     persist();
@@ -55,7 +63,7 @@ function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify({
       session: session.dump(), slipIdx: [...slipIdx], introDone: saved.introDone, reminderI,
-      manual, langIdx,
+      manual, langIdx, weak, warmDay,
     }));
   } catch {} // تصفّح خاص بمتصفحات قديمة — بنكمل بدون حفظ
 }
@@ -153,6 +161,7 @@ function showHint(level) {
   const t = session.target();
   if (t < 0) return;
   if (level > hintLevel) { session.hints++; persist(); }
+  helped.add(t);
   hintLevel = Math.max(hintLevel, level);
   $('hint-text').innerHTML = hintHtml(t, hintLevel);
   $('hint').hidden = false;
@@ -164,11 +173,25 @@ setInterval(() => {
   const idle = (Date.now() - lastProgress) / 1000;
   if (idle > 8 && hintLevel < 1) showHint(1);
   else if (idle > 16 && hintLevel < 2) showHint(2);
-  else if (idle > 25 && hintLevel >= 2) startDrill(session.target()); // علق: بنعطيه الجواب
+  else if (idle > 25 && hintLevel >= 2) { settle(); startQuiz(session.target()); } // علق كثير: سؤال اختيار
 }, 1000);
 
-$('btn-hint').onclick = () => { if (!drill) showHint(Math.min(hintLevel + 1, 2)); };
-$('btn-show').onclick = () => { if (!drill) startDrill(session.target()); };
+// تلميح، تلميح أقوى، وبعدها سؤال اختيار
+$('btn-hint').onclick = () => {
+  if (drill || quiz) return;
+  if (hintLevel >= 2) { settle(); startQuiz(session.target()); }
+  else showHint(hintLevel + 1);
+};
+$('btn-show').onclick = () => { if (drill || quiz) return; settle(); startDrill(session.target()); };
+
+// قبل ما نساعده: الكلام اللي لسّا معلّق بنحسمه أول، وبعدين كل اللي انقال بنعتبره مقروء —
+// عشان ولا كلمة قديمة ترجع تتحلّل ورا السؤال أو وقت التكرار
+function settle() { if (!quiz && !drill) flushPending(); }
+function freezeSpeech() {
+  clearTimeout(flushTimer);
+  pending.clear();
+  for (const [k, tr] of seen) session.markConsumed(k, tr);
+}
 
 // ---------- عيدها ٧ مرات ----------
 let seen = new Map(); // آخر نص لكل نتيجة من المايك الحالي
@@ -180,14 +203,18 @@ function drillCount() {
 function paintDrill(n) {
   $('drill-dots').querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < n));
 }
-function startDrill(t) {
-  if (t < 0 || drill) return;
+function startDrill(t, { counted = false, lead = '' } = {}) {
+  if (t < 0 || drill || quiz || overlayOpen()) return;
+  if (session.revealed.has(t)) return;
+  freezeSpeech();
   hideHint();
-  session.hints++; persist();
+  if (!counted) { session.hints++; markStuck(weak, t); }
+  helped.add(t);
+  persist();
   drill = { t, base: new Map(), best: new Map(), taps: 0 };
   for (const [k, tr] of seen) drill.base.set(k, Session.countName(t, tr));
   $('drill-name').textContent = NAMES[t].n;
-  $('drill-label').textContent = manual ? `قولها ${toAr(DRILL_N)} مرات، واكبس العين مع كل مرة` : `عيدها ${toAr(DRILL_N)} مرات بصوتك، وبعدين كمّل`;
+  $('drill-label').textContent = lead + (manual ? `قولها ${toAr(DRILL_N)} مرات، واكبس العين مع كل مرة` : `عيدها ${toAr(DRILL_N)} مرات بصوتك، وبعدين كمّل`);
   $('drill').classList.remove('done');
   paintDrill(0);
   $('drill').hidden = false;
@@ -219,6 +246,154 @@ function endDrill(reveal) {
 }
 $('drill-skip').onclick = () => endDrill(true);
 
+// ---------- سؤال «شو اللي بعد…؟» ----------
+function openQuiz(t, warm = null) {
+  freezeSpeech();
+  hideHint();
+  const q = questionFor(t);
+  const opts = optionsFor(t, session.revealed);
+  quiz = { t, opts, base: new Map(), locked: false, warm, micWas: want, timer: 0 };
+  for (const [k, tr] of seen) quiz.base.set(k, Session.countOptions(opts, tr, true));
+  $('quiz-kicker').textContent = warm ? `تسخين ${toAr(warm.i + 1)} من ${toAr(warm.list.length)}` : 'وقفت شوي؟ خلّينا نفكّر سوا';
+  const qEl = $('quiz-q');
+  qEl.textContent = '';
+  if (q.after) { qEl.append(q.text + ' '); const b = document.createElement('b'); b.textContent = `«${q.after}»`; qEl.append(b, '؟'); }
+  else qEl.textContent = q.text;
+  const box = $('quiz-opts');
+  box.textContent = '';
+  opts.forEach((i) => {
+    const b = document.createElement('button');
+    b.className = 'opt' + (NAMES[i].n.length > 9 ? ' long' : '');
+    b.textContent = NAMES[i].n;
+    b.dataset.i = i;
+    b.onclick = () => chooseQuiz(i);
+    box.appendChild(b);
+  });
+  const voice = !warm && !manual && want;
+  $('quiz-msg').textContent = voice ? 'اكبس على الجواب، أو احكيه' : 'اكبس على الجواب';
+  $('quiz-msg').className = 'msg';
+  $('quiz-idk').style.visibility = '';
+  $('quiz').hidden = false;
+}
+function startQuiz(t) {
+  if (t < 0 || quiz || drill || overlayOpen() || session.revealed.has(t)) return;
+  session.hints++; markStuck(weak, t); helped.add(t); persist();
+  lastProgress = Date.now();
+  openQuiz(t);
+}
+// i = الخيار اللي اختاره، أو -1 لـ «مش عارف»
+function chooseQuiz(i) {
+  if (!quiz || quiz.locked) return;
+  quiz.locked = true;
+  clearTimeout(quiz.timer);
+  const q = quiz;
+  const { t, warm } = q;
+  const right = i === t;
+  $('quiz-opts').querySelectorAll('.opt').forEach((b) => {
+    const k = Number(b.dataset.i);
+    if (k === t) b.classList.add('right');
+    else if (k === i) b.classList.add('wrong');
+    else b.classList.add('dim');
+  });
+  $('quiz-idk').style.visibility = 'hidden';
+  const msg = $('quiz-msg');
+  msg.className = 'msg' + (right ? ' ok' : '');
+  if (warm) {
+    // التسخين بالكبس بس — الاسم بيطلع من القائمة لما يقوله صح بصوته وقت الحفظ، مش هون
+    if (right) { warm.right++; msg.textContent = 'صح'; }
+    else { if (weak[t]) weak[t].ok = 0; msg.textContent = i < 0 ? `هاد هو: «${NAMES[t].n}»` : `الصح «${NAMES[t].n}»`; }
+    persist();
+    setTimeout(() => { if (quiz === q) nextWarm(warm); }, right ? 800 : 1700);
+    return;
+  }
+  msg.textContent = right ? 'صح! هسّا ثبّته' : (i < 0 ? 'هاد هو — هسّا ثبّته' : `الصح «${NAMES[t].n}» — هسّا ثبّته`);
+  setTimeout(() => {
+    if (quiz !== q) return; // انسكّر السؤال بطريقة ثانية (إعادة من الأول مثلاً)
+    closeQuiz();
+    // المايك وقف وهو بالسؤال (طلع من التطبيق مثلاً)؟ نرجّعه للتكرار
+    if (q.micWas && !want && !manual && !document.hidden) startRec();
+    startDrill(t, { counted: true, lead: right ? 'صح! ' : '' });
+  }, right ? 900 : 1700);
+}
+function closeQuiz() {
+  if (quiz) clearTimeout(quiz.timer);
+  quiz = null;
+  $('quiz').hidden = true;
+  freezeSpeech();
+  lastProgress = Date.now();
+}
+// جواب بالصوت: بنستنّى الكلمة تثبت (التعرّف بيعدّل آخر كلمة)، وبنحسب بس اللي انقال بعد السؤال
+function quizHear(key, tr, isFinal = false) {
+  if (!quiz || quiz.locked || quiz.warm) return;
+  const zero = { exact: quiz.opts.map(() => 0), near: quiz.opts.map(() => 0) };
+  const base = quiz.base.get(key) || zero;
+  const pick = spokenChoice(quiz.opts, base, Session.countOptions(quiz.opts, tr, isFinal));
+  if (pick !== null) { chooseQuiz(pick); return; }
+  // آخر كلمة لسّا ممكن تتغيّر: إذا سكت شوي بنعتمدها
+  clearTimeout(quiz.timer);
+  if (!isFinal) { const q = quiz; q.timer = setTimeout(() => { if (quiz === q) quizHear(key, tr, true); }, 900); }
+}
+$('quiz-idk').onclick = () => chooseQuiz(-1);
+
+// ---------- تسخين على الأسماء الصعبة ----------
+function weakCount() { return Object.keys(weak).length; }
+function warmOffer() {
+  // مرة باليوم، أول ما يفتح — على الأسماء اللي علق فيها قبل اليوم
+  if (warmDay === localDay() || quiz || drill || mode !== 'main' || overlayOpen()) return false;
+  const list = hardest(weak, 3, startOfDay());
+  if (!list.length) return false;
+  warmDay = localDay(); persist();
+  const n = list.length;
+  $('warm-title').textContent = 'تسخين قبل ما تبلش';
+  $('warm-text').textContent = `${n === 1 ? 'في اسم صعب عليك' : n === 2 ? 'في اسمين صعبوا عليك' : `في ${toAr(n)} أسماء صعبوا عليك`} آخر مرة. نراجعهم بنص دقيقة؟`;
+  $('warm-no').hidden = false;
+  $('warm-go').textContent = 'يلا';
+  $('warm-go').onclick = () => { $('warm').hidden = true; runWarm(list); };
+  $('warm').hidden = false;
+  return true;
+}
+let warmResume = false; // المايك كان شغّال (أو كان رح يشتغل) قبل التسخين؟ بنرجّعه بعده
+function runWarm(list) {
+  if (want) warmResume = true;
+  endDrill(false);
+  stopRec();
+  nextWarm({ list, i: -1, right: 0 });
+}
+function warmDone() {
+  $('warm').hidden = true;
+  paintWeakMenu();
+  lastProgress = Date.now();
+  if (warmResume && !manual && mode === 'main') startRec();
+  warmResume = false;
+}
+function nextWarm(w) {
+  w.i++;
+  if (quiz) { quiz = null; $('quiz').hidden = true; }
+  if (w.i >= w.list.length) {
+    const left = weakCount();
+    $('warm-title').textContent = w.right === w.list.length ? 'ما شاء الله، كلهم صح' : 'تمام، هيك بيثبتوا';
+    $('warm-text').textContent = `${toAr(w.right)} من ${toAr(w.list.length)} صح.` +
+      (left ? ` ضايل ${toAr(left)} بالأسماء الصعبة — كل اسم بيطلع منها لما تقوله صح مرتين لحالك.` : ' خلصت الأسماء الصعبة.');
+    $('warm-no').hidden = true;
+    $('warm-go').textContent = 'يلا نكمّل';
+    $('warm-go').onclick = warmDone;
+    $('warm').hidden = false;
+    return;
+  }
+  openQuiz(w.list[w.i], w);
+}
+$('warm-no').onclick = warmDone;
+function paintWeakMenu() {
+  const n = weakCount();
+  $('m-weak').hidden = !n;
+  $('m-weak').textContent = `تمرّن على الأسماء الصعبة (${toAr(n)})`;
+}
+$('m-weak').onclick = () => {
+  $('menu').hidden = true;
+  const list = hardest(weak, 5);
+  if (list.length) runWarm(list);
+};
+
 // ---------- التعرّف على الصوت ----------
 let rec = null, want = false, sid = 0, mode = 'main', restarts = [], wakeLock = null;
 // آخر نص لكل نتيجة لسّا مش final — لو سكت شوي أو فصل المايك، بنعتمده عشان آخر اسم ما يضيع
@@ -226,7 +401,7 @@ let pending = new Map(), flushTimer = null;
 
 function flushPending() {
   clearTimeout(flushTimer);
-  if (!want || mode !== 'main') { pending.clear(); return; }
+  if (!want || mode !== 'main' || quiz || drill) { pending.clear(); return; }
   for (const [key, tr] of pending) {
     session.feed(key, tr, true);
     if (!want) break;
@@ -290,6 +465,7 @@ function startRec() {
       const key = `${my}:${i}`;
       tail = tr;
       seen.set(key, tr);
+      if (quiz) { quizHear(key, tr, e.results[i].isFinal); session.markConsumed(key, tr); continue; }
       if (drill) { drillHear(key, tr); session.markConsumed(key, tr); continue; }
       session.feed(key, tr, e.results[i].isFinal);
       if (e.results[i].isFinal) pending.delete(key); else pending.set(key, tr);
@@ -383,6 +559,8 @@ function setManual(on) {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && want) stopRec();
+  // التطبيق ممكن يضل مفتوح بالخلفية أيام — أول ما يرجعله بيوم جديد بنعرض التسخين
+  if (!document.hidden && !want) warmOffer();
 });
 
 // ---------- تجربة المايك ----------
@@ -422,11 +600,13 @@ function goMain(autoStart) {
   setManual(manual);
   const t = session.target();
   if (t >= 0) setTimeout(() => nodes[t].scrollIntoView({ block: 'center' }), 50);
-  if (autoStart && !manual) { lastProgress = Date.now(); startRec(); }
+  const warming = warmOffer();
+  if (warming && autoStart) warmResume = true;
+  if (autoStart && !manual && !warming) { lastProgress = Date.now(); startRec(); }
 }
 
 // ---------- اسم غلط ----------
-function overlayOpen() { return !$('stop').hidden || !$('menu').hidden || !$('done').hidden; }
+function overlayOpen() { return !$('stop').hidden || !$('menu').hidden || !$('done').hidden || !$('quiz').hidden || !$('warm').hidden; }
 
 function showStop(word) {
   stopRec();
@@ -441,19 +621,19 @@ function showStop(word) {
   } catch {}
 }
 $('stop-show').onclick = () => {
-  if ($('stop-target').classList.contains('blur')) { session.hints++; persist(); }
   $('stop-target').classList.remove('blur');
 };
 $('stop-go').onclick = () => {
   const shown = !$('stop-target').classList.contains('blur');
   $('stop').hidden = true;
   lastProgress = Date.now();
-  if (shown) { session.hints--; startDrill(session.target()); } // الاسم انحسب تلميح مرة وحدة بس
+  // طلب يشوف الاسم = علق فعلاً (مش بس التعرّف فهم غلط) → اسم صعب، وتكرار ٧ مرات
+  if (shown) startDrill(session.target());
   if (!manual) startRec();
 };
 
 // ---------- الخيارات ----------
-$('btn-menu').onclick = () => { $('menu').hidden = false; paintPush(); };
+$('btn-menu').onclick = () => { $('menu').hidden = false; paintWeakMenu(); paintPush(); };
 $('m-close').onclick = () => { $('menu').hidden = true; };
 $('m-peek').onclick = () => {
   $('menu').hidden = true;
@@ -546,6 +726,8 @@ $('m-push-test').onclick = async () => {
 function restartAll() {
   stopRec();
   endDrill(false);
+  if (quiz) { quiz = null; $('quiz').hidden = true; }
+  helped.clear();
   session.load(null);
   slipIdx = new Set();
   lastTarget = -1;
@@ -585,6 +767,7 @@ function simSay(text) {
   for (let n = 1; n <= toks.length; n++) {
     const tr = toks.slice(0, n).join(' ');
     seen.set(key, tr);
+    if (quiz) { quizHear(key, tr, n === toks.length); session.markConsumed(key, tr); continue; }
     if (drill) { drillHear(key, tr); session.markConsumed(key, tr); continue; }
     session.feed(key, tr, n === toks.length);
   }

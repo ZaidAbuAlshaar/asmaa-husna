@@ -205,6 +205,17 @@ export class Session {
     return analyze(tokenize(transcript), { expected: [k] }).filter((x) => x.kind === 'name' && x.idx === k).length;
   }
 
+  // للسؤال: عدّ مطابق بالزبط، وعدّ تقريبي — لكل خيار. stable=false بيتجاهل آخر كلمة (لسّا ممكن تتغيّر)
+  static countOptions(opts, transcript, stable) {
+    let tokens = tokenize(transcript);
+    if (!stable) tokens = tokens.slice(0, -1);
+    const plain = analyze(tokens, {});
+    return {
+      exact: opts.map((i) => plain.filter((x) => x.kind === 'name' && x.idx === i && x.exact !== false).length),
+      near: opts.map((i) => analyze(tokens, { expected: [i] }).filter((x) => x.kind === 'name' && x.idx === i).length),
+    };
+  }
+
   // key = رقم النتيجة من التعرّف على الصوت؛ النص ممكن يكبر ويتعدّل لحد ما يصير final
   feed(key, transcript, isFinal) {
     const tokens = tokenize(transcript);
