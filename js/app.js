@@ -142,7 +142,7 @@ function showHint(level) {
 function hideHint() { $('hint').hidden = true; hintLevel = 0; }
 
 setInterval(() => {
-  if (!want || overlayOpen()) return;
+  if (mode !== 'main' || !want || overlayOpen()) return;
   const idle = (Date.now() - lastProgress) / 1000;
   if (idle > 8 && hintLevel < 1) showHint(1);
   else if (idle > 16 && hintLevel < 2) showHint(2);
@@ -153,6 +153,18 @@ $('btn-show').onclick = () => showHint(3);
 
 // ---------- التعرّف على الصوت ----------
 let rec = null, want = false, sid = 0, mode = 'main', restarts = [], wakeLock = null;
+// آخر نص لكل نتيجة لسّا مش final — لو سكت شوي أو فصل المايك، بنعتمده عشان آخر اسم ما يضيع
+let pending = new Map(), flushTimer = null;
+
+function flushPending() {
+  clearTimeout(flushTimer);
+  if (!want || mode !== 'main') { pending.clear(); return; }
+  for (const [key, tr] of pending) {
+    session.feed(key, tr, true);
+    if (!want) break;
+  }
+  pending.clear();
+}
 
 function status(text, bad = false) {
   const el = mode === 'test' ? $('intro-msg') : $('status');
@@ -203,11 +215,15 @@ function startRec() {
     let tail = '';
     for (let i = 0; i < e.results.length; i++) {
       const tr = e.results[i][0].transcript;
+      const key = `${my}:${i}`;
       tail = tr;
-      session.feed(`${my}:${i}`, tr, e.results[i].isFinal);
+      session.feed(key, tr, e.results[i].isFinal);
+      if (e.results[i].isFinal) pending.delete(key); else pending.set(key, tr);
       if (!want) break; // وقف بسبب اسم غلط
     }
     $('heard').textContent = tail.split(/\s+/).slice(-6).join(' ');
+    clearTimeout(flushTimer);
+    if (pending.size) flushTimer = setTimeout(flushPending, 1300);
   };
   r.onerror = (e) => {
     if (my !== sid) return;
@@ -218,6 +234,7 @@ function startRec() {
   r.onend = () => {
     if (my !== sid) return;
     rec = null;
+    flushPending();
     if (want) {
       const now = Date.now();
       restarts = restarts.filter((x) => now - x < 15000);
@@ -228,28 +245,38 @@ function startRec() {
   };
   rec = r;
   try { r.start(); } catch (err) { want = false; setMicUI(false); micProblem('nostart'); return; }
-  setTimeout(() => { if (my === sid && !started && want) { stopRec(); micProblem('nostart'); } }, 7000);
+  // أول مرة الآيفون بيسأل عن إذنين (المايك + التعرّف على الكلام) — نعطيه وقت
+  setTimeout(() => { if (my === sid && !started && want) { stopRec(); micProblem('nostart'); } }, 20000);
 }
 
 function stopRec() {
   want = false;
   sid++;
+  pending.clear();
+  clearTimeout(flushTimer);
   try { rec && rec.abort(); } catch {}
   rec = null;
   setMicUI(false);
 }
 
+let micOn = false;
 async function setMicUI(on) {
+  micOn = on;
   $('btn-mic').classList.toggle('on', on);
   if (!on && mode === 'main' && !$('status').classList.contains('bad')) status('اكبس المايك لتكمل');
   try {
-    if (on && 'wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen');
-    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      const lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+      wakeLock = lock;
+      if (!micOn) { wakeLock = null; await lock.release(); } // انطفى المايك وإحنا بنستنّى
+    }
+    if (!on && wakeLock) { const l = wakeLock; wakeLock = null; await l.release(); }
   } catch {}
 }
 
 $('btn-mic').onclick = () => {
-  if (want) { stopRec(); status('وقّفت. اكبس لتكمل'); }
+  if (want) { flushPending(); stopRec(); status('وقّفت. اكبس لتكمل'); }
   else { lastProgress = Date.now(); status(''); startRec(); }
 };
 

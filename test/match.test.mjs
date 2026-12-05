@@ -135,5 +135,60 @@ eq('count 99', NAMES.length, 99);
   eq('cumulative no slips', s.slips, 0);
 }
 
+// ---------- حالات المراجعة ----------
+const first5 = { revealed: [0, 1, 2, 3, 4], lastSaid: 4 };
+
+// 12) أذكار فيها أسماء ما بتنحسب
+{
+  const { s } = run(['صدق الله العظيم'], first5);
+  eq('صدق الله العظيم ignored', [s.revealed.size, s.slips], [5, 0]);
+  const r2 = run(['لا حول ولا قوة الا بالله العلي العظيم'], first5);
+  eq('لا حول ولا قوة ignored', [r2.s.revealed.size, r2.s.slips], [5, 0]);
+  const r3 = run(['سبحان الله العظيم', 'سبحان ربي العظيم'], first5);
+  eq('سبحان الله العظيم ignored', r3.s.revealed.size, 5);
+}
+
+// 13) بعد ما يفوّت اسم ويرجع يعبّيه، اللي عليه الدور بيكمل صح
+{
+  const { s } = run(['المؤمن المهيمن', 'السلام'], first5);
+  eq('gap: slips', s.slips, 1);
+  eq('gap: filled', s.revealed.has(5), true);
+  eq('gap: target after fill', s.target(), 8);
+  const r2 = run(['العزيز الجبار'], s.dump());
+  eq('gap: continuing no extra slip', r2.s.slips, 1);
+}
+
+// 14) Safari بيعدّل كلمات قبل اللي اعتمدناها
+{
+  const s = new Session(null, {});
+  s.feed('a', 'يا الله الرحمن الرحيم', false);
+  s.feed('a', 'يالله الرحمن الرحيم الملك', false);
+  s.feed('a', 'يالله الرحمن الرحيم الملك القدوس', true);
+  eq('revision: all counted', [...s.revealed].sort((a, b) => a - b), [0, 1, 2, 3, 4]);
+  eq('revision: no slips', s.slips, 0);
+}
+
+// 15) كلمة حشو قبل اسم لحاله
+{
+  const { s } = run(['الله الرحمن', 'طيب الرحيم']);
+  eq('filler + lone name', s.revealed.has(2), true);
+}
+
+// 16) التعرّف بيكتب اسم قريب بدل المتوقّع (الواحد بدل الواجد)
+{
+  const init = { revealed: [...Array(64).keys()], lastSaid: 63 };
+  const { s } = run(['القيوم الواحد'], init);
+  eq('confusable -> expected', s.revealed.has(64), true);
+  eq('confusable: no slip', s.slips, 0);
+  const r2 = run(['الماجد الواحد الصمد'], s.dump());
+  eq('confusable: real one later', [65, 66, 67].every((k) => r2.s.revealed.has(k)), true);
+}
+
+// 17) ما في قفزة من اسم لحاله لقدّام
+{
+  const { s } = run(['الله الرحمن الرحيم', 'هسه الكبير'], null);
+  eq('lone jump ignored', s.revealed.has(37), false);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

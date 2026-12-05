@@ -39,43 +39,49 @@ function lev(a, b) {
 // ---------- فهرس الأسماء ----------
 const SINGLE = new Map(); // كلمة -> رقم الاسم
 const MULTI = [];         // { compact, words, idx }
+const SINGLE_FORMS = NAMES.map(() => []); // رقم الاسم -> طرق كتابته (كلمة وحدة)
 NAMES.forEach((x, i) => {
   [x.n, ...(x.alt || [])].forEach((form) => {
     const toks = tokenize(form);
-    if (toks.length === 1) SINGLE.set(toks[0], i);
+    if (toks.length === 1) { SINGLE.set(toks[0], i); SINGLE_FORMS[i].push(toks[0]); }
     else MULTI.push({ compact: toks.join(''), words: toks.length, idx: i });
   });
 });
-const SINGLE_KEYS = [...SINGLE.keys()];
 const NOT_IN = new Set(NOT_IN_LIST.map(normalize));
 const CHAT_AL = new Set(CHATTER_AL.map(normalize));
-const NEUTRAL = new Set(['و', 'يا', 'ثم', 'اه', 'ااه', 'ام', 'امم', 'ممم', 'هم']);
+// كلمات حشو ما بتقطع سلسلة الأسماء ("الرحمن يعني الرحيم")
+const NEUTRAL = new Set(['و', 'يا', 'ثم', 'اه', 'ااه', 'ام', 'امم', 'ممم', 'هم', 'طيب', 'يعني',
+  'خلص', 'ايوه', 'اه', 'اي', 'ها', 'هاا', 'شو', 'كمان', 'بعدين', 'هسه', 'اوكي'].map(normalize));
 
-const ALLAH = normalize('الله');
+// أقرب اسم متوقّع بفرق حرف واحد (لغير "الله")
+function nearExpected(word, expected) {
+  for (const idx of expected) {
+    if (idx <= 0) continue;
+    for (const k of SINGLE_FORMS[idx]) if (lev(word, k) <= 1) return idx;
+  }
+  return null;
+}
 
-// ctx.expected = أرقام الأسماء اللي منطقي تنقال هسه (الاسم اللي عليه الدور واللي حوله).
+// ctx.expected = أرقام الأسماء اللي منطقي تنقال هسه (اللي عليه الدور واللي بعده).
 // المطابقة التقريبية (غلطة حرف وحدة) مسموحة بس لهدول — عشان كلمة عادية مثل
 // "الكلام" ما تنحسب "السلام" إلا إذا السلام فعلاً عليه الدور.
 function matchSingle(word, ctx) {
-  if (SINGLE.has(word)) return { idx: SINGLE.get(word), exact: true };
-  // "والرحمن" -> "الرحمن" (إلا "والله" لأنها حلفان بالحكي)
-  if (word.startsWith('وال') && word !== 'والله') {
-    const w2 = word.slice(1);
-    if (SINGLE.has(w2)) return { idx: SINGLE.get(w2), exact: true };
-  }
-  if (!word.startsWith('ال') || word.length < 6) return null; // "ال" + ٤ أحرف على الأقل
-  if (CHAT_AL.has(word) || NOT_IN.has(word)) return null;
   const expected = ctx.expected || [];
-  let hit = null;
-  for (const idx of expected) {
-    if (idx <= 0) continue; // "الله" ما بتنطابق تقريبياً أبداً
-    for (const form of [NAMES[idx].n, ...(NAMES[idx].alt || [])]) {
-      const k = normalize(form);
-      if (k.includes(' ')) continue;
-      if (lev(word, k) <= 1) { hit = idx; break; }
+  let w = word;
+  // "والرحمن" -> "الرحمن" (إلا "والله" لأنها حلفان بالحكي)
+  if (w.startsWith('وال') && w !== 'والله' && SINGLE.has(w.slice(1))) w = w.slice(1);
+  if (SINGLE.has(w)) {
+    const idx = SINGLE.get(w);
+    // التعرّف أحياناً بيكتب اسم قريب بدل المتوقّع (الواحد بدل الواجد) — نفضّل المتوقّع
+    if (expected.length && !expected.includes(idx) && idx !== 0) {
+      const alt = nearExpected(w, expected);
+      if (alt !== null) return { idx: alt, exact: false };
     }
-    if (hit !== null) break;
+    return { idx, exact: true };
   }
+  if (!w.startsWith('ال') || w.length < 6) return null; // "ال" + ٤ أحرف على الأقل
+  if (CHAT_AL.has(w) || NOT_IN.has(w)) return null;
+  const hit = nearExpected(w, expected);
   return hit === null ? null : { idx: hit, exact: false };
 }
 
@@ -112,16 +118,19 @@ export function analyze(tokens, ctx = {}) {
 }
 
 // ---------- جلسة الحفظ ----------
+// lastSaid = أبعد اسم وصله (لحساب اللخبطة)
+// cursor   = آخر اسم قاله فعلاً، حتى لو رجع يعبّي اسم فاته (لتحديد اللي عليه الدور)
 export class Session {
   constructor(state, on = {}) {
     this.on = on;
     this.load(state);
-    this.streams = new Map(); // مفتاح النتيجة -> آخر كلمة تم اعتمادها
+    this.streams = new Map(); // مفتاح النتيجة -> { ptr, lastWord, lastLen }
   }
 
   load(s) {
     this.revealed = new Set(s?.revealed || []);
     this.lastSaid = s?.lastSaid ?? -1;
+    this.cursor = s?.cursor ?? this.lastSaid;
     this.slips = s?.slips || 0;
     this.hints = s?.hints || 0;
     this.wrongs = s?.wrongs || 0;
@@ -131,23 +140,29 @@ export class Session {
 
   dump() {
     return {
-      revealed: [...this.revealed], lastSaid: this.lastSaid, slips: this.slips,
+      revealed: [...this.revealed], lastSaid: this.lastSaid, cursor: this.cursor, slips: this.slips,
       hints: this.hints, wrongs: this.wrongs, startedAt: this.startedAt, finishedAt: this.finishedAt,
     };
   }
 
-  // الاسم اللي عليه الدور
+  // الاسم اللي عليه الدور: أول اسم مخفي بعد آخر اسم انقال
   target() {
-    for (let i = this.lastSaid + 1; i < NAMES.length; i++) if (!this.revealed.has(i)) return i;
+    for (let i = this.cursor + 1; i < NAMES.length; i++) if (!this.revealed.has(i)) return i;
     for (let i = 0; i < NAMES.length; i++) if (!this.revealed.has(i)) return i;
     return -1;
   }
 
+  missed() {
+    const out = [];
+    for (let i = 0; i < this.lastSaid; i++) if (!this.revealed.has(i)) out.push(i);
+    return out;
+  }
+
   ctx() {
     const t = this.target();
-    const exp = [t, t + 1, this.lastSaid + 1, this.lastSaid + 2]
+    const exp = [t, t + 1, this.cursor + 1, this.cursor + 2, this.lastSaid + 1]
       .filter((i, j, a) => i >= 0 && i < NAMES.length && !this.revealed.has(i) && a.indexOf(i) === j);
-    return { expected: exp };
+    return { expected: exp, accept: new Set([...exp, ...this.missed()]) };
   }
 
   resetStreams() { this.streams.clear(); }
@@ -155,7 +170,17 @@ export class Session {
   // key = رقم النتيجة من التعرّف على الصوت؛ النص ممكن يكبر ويتعدّل لحد ما يصير final
   feed(key, transcript, isFinal) {
     const tokens = tokenize(transcript);
-    let ptr = this.streams.get(key) ?? 0;
+    const st = this.streams.get(key) || { ptr: 0, lastWord: '', lastLen: 0 };
+    let ptr = st.ptr;
+    // Safari أحياناً بيعدّل كلمات قبل اللي اعتمدناها ("يا الله" -> "يالله") — نرجع نلاقي مكاننا بالمحتوى
+    if (st.lastLen && tokens.slice(ptr - st.lastLen, ptr).join('') !== st.lastWord) {
+      let best = -1;
+      for (let j = 0; j + st.lastLen <= tokens.length; j++) {
+        if (tokens.slice(j, j + st.lastLen).join('') === st.lastWord &&
+            (best < 0 || Math.abs(j + st.lastLen - st.ptr) < Math.abs(best + st.lastLen - st.ptr))) best = j;
+      }
+      ptr = best >= 0 ? best + st.lastLen : Math.min(ptr, tokens.length);
+    }
     const lastTok = tokens.length - 1;
     // آخر الكلام ممكن يكون بداية اسم من كذا كلمة ("ذو الجلال و…") — نستنّى يكمل
     let pendingFrom = Infinity;
@@ -167,12 +192,13 @@ export class Session {
         }
       }
     }
-
     const nameish = (x) => x && (x.kind === 'name' || x.kind === 'wrong');
+    const isName = (x) => x && x.kind === 'name';
 
     // بعد كل اسم بينحسب، الاسم المتوقّع بيتغيّر — فبنعيد التحليل
     for (let guard = 0; guard < 300; guard++) {
-      const sig = analyze(tokens, this.ctx()).filter((x) => x.kind !== 'neutral');
+      const ctx = this.ctx();
+      const sig = analyze(tokens, ctx).filter((x) => x.kind !== 'neutral');
       let commit = null;
       for (let s = 0; s < sig.length; s++) {
         const it = sig[s];
@@ -182,15 +208,26 @@ export class Session {
         if (!stable) break;
         const prev = sig[s - 1], next = sig[s + 1];
         const alone = sig.length === 1 && isFinal;
-        const ok = it.kind === 'name'
-          ? nameish(prev) || nameish(next) || (alone && it.idx !== 0)
-          : (prev && prev.kind === 'name') || (next && next.kind === 'name') || alone;
+        let ok;
+        if (it.kind === 'name') {
+          if (this.revealed.has(it.idx)) ok = nameish(prev) || nameish(next) || alone; // مكرّر — بيحرّك المكان بس
+          else if (ctx.accept.has(it.idx)) ok = nameish(prev) || nameish(next) || (alone && it.idx !== 0);
+          else {
+            // قفزة لقدّام: لازم يكون جنبه اسم متسلسل معه (عشان "صدق الله العظيم"
+            // و"لا حول ولا قوة إلا بالله العلي العظيم" ما ينحسبوا)
+            ok = (isName(prev) && Math.abs(prev.idx - it.idx) === 1) ||
+                 (isName(next) && Math.abs(next.idx - it.idx) === 1);
+          }
+        } else {
+          ok = isName(prev) || isName(next) || alone;
+        }
         if (ok) { commit = it; break; }
         if (!isFinal && !next) break; // لسّا ما وصلت الكلمة اللي بعدها؟ نستنّى
       }
-      if (!commit) return;
+      if (!commit) break;
       ptr = commit.end + 1;
-      this.streams.set(key, ptr);
+      const words = tokens.slice(commit.start, commit.end + 1);
+      this.streams.set(key, { ptr, lastWord: words.join(''), lastLen: words.length });
       if (commit.kind === 'name') this.say(commit.idx, commit.word);
       else {
         this.wrongs++;
@@ -201,12 +238,18 @@ export class Session {
   }
 
   say(k, heard) {
-    if (this.revealed.has(k)) { this.on.repeat?.(k); return; }
+    if (this.revealed.has(k)) { this.cursor = k; this.on.repeat?.(k); return; } // رجع يسمّع من قبل
     if (!this.startedAt) this.startedAt = Date.now();
     let slip = false;
-    if (k === this.lastSaid + 1) this.lastSaid = k;
-    else if (k > this.lastSaid) { slip = true; this.slips++; this.lastSaid = k; }
+    if (k === this.cursor + 1 || k === this.lastSaid + 1) {
+      // بالترتيب (أو رجع يكمّل من آخر نقطة وصلها)
+    } else if (k > this.lastSaid + 1) {
+      slip = true; // قفز عن اسم أو أكثر
+      this.slips++;
+    }
     // k < lastSaid: رجع يعبّي اسم فاته — مش لخبطة جديدة
+    this.lastSaid = Math.max(this.lastSaid, k);
+    this.cursor = k;
     this.revealed.add(k);
     if (this.revealed.size === NAMES.length) this.finishedAt = Date.now();
     this.on.reveal?.(k, { slip, heard });
