@@ -47,10 +47,19 @@ const session = new Session(saved.session, {
 });
 
 function persist() {
-  localStorage.setItem(KEY, JSON.stringify({
-    session: session.dump(), slipIdx: [...slipIdx], introDone: saved.introDone, reminderI,
-  }));
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      session: session.dump(), slipIdx: [...slipIdx], introDone: saved.introDone, reminderI,
+      manual, langIdx,
+    }));
+  } catch {} // تصفّح خاص بمتصفحات قديمة — بنكمل بدون حفظ
 }
+
+// لغات التعرّف — بعض الأجهزة ما بتدعم لهجة معيّنة، فبنجرّب اللي بعدها
+const LANGS = ['ar-SA', 'ar-JO', 'ar-AE', 'ar-EG', 'ar'];
+let langIdx = Math.min(saved.langIdx || 0, LANGS.length - 1);
+// بدون مايك: إذا المتصفح ما بيدعم التعرّف على الصوت، بتحكي الاسم بصوتك وبتكبس لتتأكد
+let manual = !!saved.manual || !SR;
 
 // ---------- الرسم ----------
 const namesEl = $('names');
@@ -175,16 +184,19 @@ function status(text, bad = false) {
 
 function micProblem(code) {
   const sa = isStandalone();
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const browser = ios ? 'Safari' : 'Chrome';
+  const allow = ios
+    ? 'اسمح للمايك والتعرّف على الكلام، وتأكد إن الإملاء (Dictation) شغّال من الإعدادات > عام > لوحة المفاتيح.'
+    : 'اسمح للمايك من إعدادات الموقع (القفل جنب الرابط) أو من إعدادات Chrome.';
   const msgs = {
     unsupported: sa
-      ? 'التعرّف على الصوت مش شغّال من الأيقونة على هاد الجهاز. افتح الموقع من Safari.'
-      : 'هاد المتصفح ما بيدعم التعرّف على الصوت. افتحه من Safari على الآيفون.',
-    'not-allowed': sa
-      ? 'المايك مش مسموح بالتطبيق المثبّت. افتح الموقع من Safari، وتأكد إن الإملاء (Dictation) شغّال بالإعدادات.'
-      : 'اسمح للمايك والتعرّف على الكلام من الإعدادات، وتأكد إن الإملاء (Dictation) شغّال.',
-    'service-not-allowed': sa
-      ? 'التعرّف على الصوت مقفول هون. افتح الموقع من Safari، وتأكد إن الإملاء (Dictation) شغّال.'
-      : 'التعرّف على الصوت مقفول. شغّل الإملاء (Dictation) من الإعدادات > عام > لوحة المفاتيح.',
+      ? `التعرّف على الصوت مش شغّال من الأيقونة على هاد الجهاز. افتح الموقع من ${browser}، أو كمّل بدون مايك.`
+      : `هاد المتصفح ما بيدعم التعرّف على الصوت (مثل متصفح واتساب أو إنستغرام). افتح الرابط بـ ${browser}، أو كمّل بدون مايك.`,
+    'not-allowed': sa ? `المايك مش مسموح بالتطبيق المثبّت. افتح الموقع من ${browser}. ${allow}` : allow,
+    'service-not-allowed': sa ? `التعرّف على الصوت مقفول هون. افتح الموقع من ${browser}. ${allow}` : allow,
+    'language-not-supported': 'هاد الجهاز ما بيدعم التعرّف على العربي. جرّب Chrome أو Safari، أو كمّل بدون مايك.',
     network: 'محتاج إنترنت عشان يسمعك.',
     'audio-capture': 'ما لقيت مايك شغّال.',
     nostart: sa
@@ -202,7 +214,7 @@ function startRec() {
   session.resetStreams();
   let started = false;
   const r = new SR();
-  r.lang = 'ar-SA';
+  r.lang = LANGS[langIdx];
   r.continuous = true;
   r.interimResults = true;
   r.maxAlternatives = 1;
@@ -228,6 +240,11 @@ function startRec() {
   r.onerror = (e) => {
     if (my !== sid) return;
     if (e.error === 'no-speech' || e.error === 'aborted') return;
+    if (e.error === 'language-not-supported' && langIdx < LANGS.length - 1) {
+      langIdx++; persist();
+      sid++; setTimeout(() => { if (want) startRec(); }, 100);
+      return;
+    }
     want = false;
     micProblem(e.error);
   };
@@ -237,9 +254,9 @@ function startRec() {
     flushPending();
     if (want) {
       const now = Date.now();
-      restarts = restarts.filter((x) => now - x < 15000);
+      restarts = restarts.filter((x) => now - x < 20000);
       restarts.push(now);
-      if (restarts.length > 6) { want = false; setMicUI(false); micProblem('loop'); return; }
+      if (restarts.length > 10) { want = false; setMicUI(false); micProblem('loop'); return; }
       setTimeout(() => { if (want && my === sid) startRec(); }, 200);
     } else setMicUI(false);
   };
@@ -276,9 +293,31 @@ async function setMicUI(on) {
 }
 
 $('btn-mic').onclick = () => {
+  if (manual) { revealNext(); return; }
   if (want) { flushPending(); stopRec(); status('وقّفت. اكبس لتكمل'); }
   else { lastProgress = Date.now(); status(''); startRec(); }
 };
+
+const MIC_SVG = $('btn-mic').innerHTML;
+const EYE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+function revealNext() {
+  const t = session.target();
+  if (t < 0) return;
+  session.say(t, '');
+}
+function setManual(on) {
+  manual = on || !SR;
+  persist();
+  if (manual) stopRec();
+  const b = $('btn-mic');
+  b.classList.toggle('manual', manual);
+  b.innerHTML = manual ? EYE_SVG : MIC_SVG;
+  b.setAttribute('aria-label', manual ? 'اكشف الاسم' : 'المايك');
+  $('m-manual').textContent = manual ? (SR ? 'رجّع المايك' : 'المتصفح هاد ما بيدعم المايك') : 'وضع بدون مايك';
+  if (mode === 'main') {
+    status(manual ? 'قول الاسم بصوتك، وبعدين اكبس لتتأكد' : 'اكبس المايك لتبدأ', false);
+  }
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && want) stopRec();
@@ -310,7 +349,7 @@ $('btn-start').onclick = () => {
   stopRec();
   saved.introDone = true;
   persist();
-  goMain(true);
+  goMain(!manual);
 };
 
 function goMain(autoStart) {
@@ -318,9 +357,10 @@ function goMain(autoStart) {
   $('intro').hidden = true;
   $('main').hidden = false;
   paint();
+  setManual(manual);
   const t = session.target();
   if (t >= 0) setTimeout(() => nodes[t].scrollIntoView({ block: 'center' }), 50);
-  if (autoStart) { lastProgress = Date.now(); startRec(); }
+  if (autoStart && !manual) { lastProgress = Date.now(); startRec(); }
 }
 
 // ---------- اسم غلط ----------
@@ -334,7 +374,9 @@ function showStop(word) {
   $('stop-target').classList.add('blur');
   $('stop-hint').textContent = t >= 0 ? hintHtml(t, 1).replace(/<[^>]+>/g, '') : '';
   $('stop').hidden = false;
-  if (navigator.vibrate) navigator.vibrate(120);
+  try {
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(120);
+  } catch {}
 }
 $('stop-show').onclick = () => {
   if ($('stop-target').classList.contains('blur')) { session.hints++; persist(); }
@@ -343,7 +385,7 @@ $('stop-show').onclick = () => {
 $('stop-go').onclick = () => {
   $('stop').hidden = true;
   lastProgress = Date.now();
-  startRec();
+  if (!manual) startRec();
 };
 
 // ---------- الخيارات ----------
@@ -355,10 +397,13 @@ $('m-peek').onclick = () => {
   namesEl.classList.add('peek');
   setTimeout(() => namesEl.classList.remove('peek'), 5000);
 };
-$('m-restart').onclick = () => {
-  if (!confirm('تبدأ من الأول؟ رح تتغبّش كل الأسماء مرة ثانية.')) return;
+$('btn-restart').onclick = () => {
+  if (session.revealed.size && !confirm('تبدأ من الأول؟ رح تتغبّش كل الأسماء مرة ثانية.')) return;
   restartAll();
+};
+$('m-manual').onclick = () => {
   $('menu').hidden = true;
+  setManual(!manual);
 };
 $('m-test').onclick = () => {
   $('menu').hidden = true;
@@ -382,7 +427,7 @@ function restartAll() {
   persist();
   paint();
   namesEl.scrollTop = 0;
-  status('اكبس المايك لتبدأ');
+  setManual(manual);
 }
 
 // ---------- الختمة ----------
@@ -423,7 +468,15 @@ if (new URLSearchParams(location.search).has('sim')) {
 
 // ---------- البداية ----------
 if (saved.introDone) goMain(false);
-else { mode = 'test'; if (!SR) micProblem('unsupported'); }
+else {
+  mode = 'test';
+  if (!SR) {
+    micProblem('unsupported');
+    $('btn-test').hidden = true;
+    $('btn-start').textContent = 'ابدأ بدون مايك';
+    $('btn-start').hidden = false;
+  }
+}
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -190,5 +190,44 @@ const first5 = { revealed: [0, 1, 2, 3, 4], lastSaid: 4 };
   eq('lone jump ignored', s.revealed.has(37), false);
 }
 
+// ---------- "ال" اختيارية ----------
+// 18) كلها بدون ال
+{
+  const { s, log } = run(['الله رحمن رحيم ملك قدوس سلام مؤمن مهيمن عزيز جبار متكبر']);
+  eq('bare: all counted', s.revealed.size, 11);
+  eq('bare: no slips', s.slips, 0);
+  eq('bare: no wrongs', log.wrongs, []);
+}
+// 19) مخلوطة
+{
+  const { s } = run(['الله الرحمن رحيم الملك قدوس والسلام ومؤمن']);
+  eq('mixed al', s.revealed.size, 7);
+}
+// 20) زيادة ال على اسم من كلمتين / نقصانها
+{
+  const init = { revealed: [...Array(82).keys()], lastSaid: 81 };
+  const { s } = run(['الرؤوف المالك الملك ذو جلال واكرام المقسط'], init);
+  eq('al added/dropped in multiword', [82, 83, 84, 85].every((k) => s.revealed.has(k)), true);
+  const r2 = run(['رؤوف مالك ملك ذو الجلال والاكرام مقسط جامع'], init);
+  eq('multiword fully bare', [82, 83, 84, 85, 86].every((k) => r2.s.revealed.has(k)), true);
+}
+// 21) كلمات عادية بتشبه أسماء بدون ال — ما بتنحسب
+{
+  const { s, log } = run([
+    'ما في مانع', 'واحد اثنين ثلاثة', 'علي جاي هسه', 'هاد حق', 'سلام عليكم', 'ملك الاردن',
+    'الله كريم', 'عظيم والله', 'انت كبير', 'نور الدين', 'رشيد صاحبي', 'الحمد لله رب العالمين',
+    'الله يعطيك العافية', 'يا رب', 'هادي بنت عمي', 'باقي شوي',
+  ], first5); // ملاحظة: "الأول والآخر" اسمين متتاليين فعلاً، فبينحسبوا — مقبول
+  eq('bare chatter: no reveals', s.revealed.size, 5);
+  eq('bare chatter: no wrongs', log.wrongs, []);
+}
+// 22) اسم غلط بدون ال: بيوقف بس إذا محاط بأسماء
+{
+  const { log } = run(['الله الرحمن منعم الرحيم']);
+  eq('bare wrong between names', log.wrongs, ['منعم']);
+  const r2 = run(['الله الرحمن الرحيم', 'منعم']);
+  eq('bare wrong alone ignored', r2.log.wrongs, []);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

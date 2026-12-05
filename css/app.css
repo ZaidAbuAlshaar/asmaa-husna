@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   --bg: #0F1A17;
   --bg2: #13211D;
   --ink: #E6E0CF;
@@ -16,7 +16,7 @@ body { font-family: var(--ui); font-size: 15px; overscroll-behavior: none; -webk
 [hidden] { display: none !important; }
 button { font-family: inherit; color: inherit; }
 
-.screen { height: 100dvh; display: flex; flex-direction: column;
+.screen { height: 100vh; height: 100dvh; display: flex; flex-direction: column;
   padding: calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 12px); }
 
 /* ---------- البداية ---------- */
@@ -40,6 +40,11 @@ button { font-family: inherit; color: inherit; }
 .btn.small { padding: 8px 14px; font-size: 13px; min-width: 72px; }
 .btn.wide { width: 100%; padding: 13px; }
 .link { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 4px 0; cursor: pointer; }
+.top-actions { display: flex; align-items: center; gap: 12px; }
+.pill { background: transparent; border: 0.5px solid #5A6862; color: var(--ink); border-radius: 999px;
+  font-size: 12px; padding: 5px 12px; cursor: pointer; }
+.pill:active { transform: scale(0.97); }
+.mic.manual { border-style: dashed; }
 
 /* ---------- الحفظ ---------- */
 #main { padding-bottom: calc(env(safe-area-inset-bottom) + 6px); }
@@ -56,6 +61,7 @@ button { font-family: inherit; color: inherit; }
 
 .names { flex: 1; overflow-y: auto; padding: 10px 2px 18px; font-family: var(--naskh); font-size: 25px;
   line-height: 2.15; text-align: center; -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%); }
 .names::-webkit-scrollbar { display: none; }
 .names { scrollbar-width: none; }
@@ -64,10 +70,10 @@ button { font-family: inherit; color: inherit; }
 .nm.hid .t { filter: blur(6px); }
 .nm.hid { color: var(--muted); }
 .nm.cur { color: var(--gold); }
-.nm.cur::after { content: ''; position: absolute; inset-inline: 0; bottom: 6px; height: 1.5px; background: var(--gold); }
-.nm.miss::after { content: ''; position: absolute; inset-inline: 0; bottom: 6px; border-bottom: 1.5px dotted var(--warn); }
+.nm.cur::after { content: ''; position: absolute; left: 0; right: 0; bottom: 6px; height: 1.5px; background: var(--gold); }
+.nm.miss::after { content: ''; position: absolute; left: 0; right: 0; bottom: 6px; border-bottom: 1.5px dotted var(--warn); }
 .nm.fresh { color: var(--gold); }
-.nm.slip::before { content: ''; position: absolute; top: 8px; inset-inline-start: -5px; width: 5px; height: 5px;
+.nm.slip::before { content: ''; position: absolute; top: 8px; right: -5px; width: 5px; height: 5px;
   border-radius: 50%; background: var(--warn); }
 .names.peek .nm.hid .t { filter: none; }
 .names.peek .nm.hid { color: #6E7B73; }
@@ -91,7 +97,7 @@ button { font-family: inherit; color: inherit; }
 .mic svg { width: 30px; height: 30px; fill: none; stroke: var(--gold); stroke-width: 1.6; stroke-linecap: round; }
 .mic.on { background: var(--gold); }
 .mic.on svg { stroke: var(--bg); }
-.mic.on::before { content: ''; position: absolute; inset: -7px; border-radius: 50%; border: 1px solid var(--gold);
+.mic.on::before { content: ''; position: absolute; top: -7px; right: -7px; bottom: -7px; left: -7px; border-radius: 50%; border: 1px solid var(--gold);
   opacity: .5; animation: breathe 2.6s ease-in-out infinite; }
 @keyframes breathe { 0%,100% { transform: scale(1); opacity: .45; } 50% { transform: scale(1.08); opacity: .15; } }
 .status { font-size: 12px; color: var(--muted); min-height: 18px; text-align: center; }
@@ -102,7 +108,7 @@ button { font-family: inherit; color: inherit; }
   border-radius: 10px; padding: 10px; font-family: var(--naskh); font-size: 18px; }
 
 /* ---------- النوافذ ---------- */
-.overlay { position: fixed; inset: 0; background: rgba(6, 12, 10, .78); display: flex; align-items: flex-end;
+.overlay { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: rgba(6, 12, 10, .78); display: flex; align-items: flex-end;
   justify-content: center; z-index: 10; }
 .sheet { width: 100%; max-width: 480px; background: var(--bg2); border-top: 0.5px solid var(--line);
   border-radius: 22px 22px 0 0; padding: 26px 22px calc(env(safe-area-inset-bottom) + 22px); text-align: center;

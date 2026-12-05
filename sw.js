@@ -1,5 +1,5 @@
 // النت أولاً (عشان التحديثات توصل)، والكاش احتياط لو النت ضعيف.
-const CACHE = 'asmaa-v2'; // غيّر الرقم مع كل نسخة جديدة
+const CACHE = 'asmaa-v3'; // غيّر الرقم مع كل نسخة جديدة
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/match.js', 'js/names.js',
   'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 

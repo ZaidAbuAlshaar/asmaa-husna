@@ -36,18 +36,41 @@ function lev(a, b) {
   return prev[n];
 }
 
+// "ال" اختيارية: "رحمن" = "الرحمن"، و"المالك الملك" = "مالك الملك"
+export function stripAl(t) {
+  if (t.startsWith('وال') && t.length > 4) return 'و' + t.slice(3);
+  if (t.startsWith('ال') && t.length > 3) return t.slice(2);
+  return t;
+}
+const coreCompact = (toks) => toks.map(stripAl).join('');
+const MIN_BARE = 3; // كلمة بدون "ال" لازم تكون ٣ أحرف على الأقل (عشان "حق" و"بر" و"حي" بالحكي)
+
 // ---------- فهرس الأسماء ----------
 const SINGLE = new Map(); // كلمة -> رقم الاسم
-const MULTI = [];         // { compact, words, idx }
+const CORE = new Map();   // الكلمة بدون "ال" -> رقم الاسم
+const MULTI = [];         // { compact (بدون ال), words, idx }
 const SINGLE_FORMS = NAMES.map(() => []); // رقم الاسم -> طرق كتابته (كلمة وحدة)
 NAMES.forEach((x, i) => {
   [x.n, ...(x.alt || [])].forEach((form) => {
     const toks = tokenize(form);
-    if (toks.length === 1) { SINGLE.set(toks[0], i); SINGLE_FORMS[i].push(toks[0]); }
-    else MULTI.push({ compact: toks.join(''), words: toks.length, idx: i });
+    if (toks.length === 1) {
+      SINGLE.set(toks[0], i);
+      SINGLE_FORMS[i].push(toks[0]);
+      const c = stripAl(toks[0]);
+      if (i !== 0 && c !== toks[0] && c.length >= MIN_BARE) CORE.set(c, i); // "الله" بدون ال = "له" — لا
+    } else MULTI.push({ compact: coreCompact(toks), words: toks.length, idx: i });
   });
 });
 const NOT_IN = new Set(NOT_IN_LIST.map(normalize));
+const NOT_IN_CORE = new Set(NOT_IN_LIST.map(normalize).map(stripAl).filter((c) => c.length >= MIN_BARE));
+
+// كلمة بدون "ال" بتطابق اسم؟ ("رحيم"، "ورحيم")
+function matchBare(w) {
+  if (w.startsWith('ال')) return null;
+  if (CORE.has(w)) return CORE.get(w);
+  if (w.startsWith('و') && CORE.has(w.slice(1))) return CORE.get(w.slice(1));
+  return null;
+}
 const CHAT_AL = new Set(CHATTER_AL.map(normalize));
 // كلمات حشو ما بتقطع سلسلة الأسماء ("الرحمن يعني الرحيم")
 const NEUTRAL = new Set(['و', 'يا', 'ثم', 'اه', 'ااه', 'ام', 'امم', 'ممم', 'هم', 'طيب', 'يعني',
@@ -79,6 +102,8 @@ function matchSingle(word, ctx) {
     }
     return { idx, exact: true };
   }
+  const bare = matchBare(w);
+  if (bare !== null) return { idx: bare, exact: true, bare: true };
   if (!w.startsWith('ال') || w.length < 6) return null; // "ال" + ٤ أحرف على الأقل
   if (CHAT_AL.has(w) || NOT_IN.has(w)) return null;
   const hit = nearExpected(w, expected);
@@ -92,7 +117,7 @@ export function analyze(tokens, ctx = {}) {
   while (i < tokens.length) {
     let hit = null;
     for (let w = Math.min(4, tokens.length - i); w >= 2 && !hit; w--) {
-      const compact = tokens.slice(i, i + w).join('');
+      const compact = coreCompact(tokens.slice(i, i + w));
       for (const m of MULTI) {
         if (compact === m.compact || (compact.length >= 8 && lev(compact, m.compact) <= 2)) {
           hit = { kind: 'name', idx: m.idx, start: i, end: i + w - 1, word: tokens.slice(i, i + w).join(' ') };
@@ -106,9 +131,11 @@ export function analyze(tokens, ctx = {}) {
     if (NEUTRAL.has(t)) item.kind = 'neutral';
     else {
       const m = matchSingle(t, ctx);
-      if (m) { item.kind = 'name'; item.idx = m.idx; item.exact = m.exact; }
+      if (m) { item.kind = 'name'; item.idx = m.idx; item.exact = m.exact; item.bare = !!m.bare; }
       else if (NOT_IN.has(t) || (t.startsWith('وال') && NOT_IN.has(t.slice(1)))) {
         item.kind = 'wrong'; item.known = true;
+      } else if (!t.startsWith('ال') && (NOT_IN_CORE.has(t) || (t.startsWith('و') && NOT_IN_CORE.has(t.slice(1))))) {
+        item.kind = 'wrong'; item.bare = true; // "منعم" بدون ال — بس إذا كان محاط بأسماء
       } else item.kind = 'chat';
     }
     items.push(item);
@@ -186,7 +213,7 @@ export class Session {
     let pendingFrom = Infinity;
     if (!isFinal) {
       for (let j = Math.max(0, lastTok - 3); j <= lastTok; j++) {
-        const tail = tokens.slice(j).join('');
+        const tail = coreCompact(tokens.slice(j));
         if (MULTI.some((m) => m.compact.length > tail.length && m.compact.startsWith(tail))) {
           pendingFrom = j; break;
         }
@@ -209,14 +236,20 @@ export class Session {
         const prev = sig[s - 1], next = sig[s + 1];
         const alone = sig.length === 1 && isFinal;
         let ok;
-        if (it.kind === 'name') {
+        const seq = (isName(prev) && Math.abs(prev.idx - it.idx) === 1) ||
+                    (isName(next) && Math.abs(next.idx - it.idx) === 1);
+        if (it.kind === 'name' && it.bare) {
+          // اسم بدون "ال" ("رحيم") — كلمة عادية بالحكي كثير، فلازم جنبه اسم متسلسل معه
+          ok = seq;
+        } else if (it.kind === 'wrong' && it.bare) {
+          ok = isName(prev) && isName(next);
+        } else if (it.kind === 'name') {
           if (this.revealed.has(it.idx)) ok = nameish(prev) || nameish(next) || alone; // مكرّر — بيحرّك المكان بس
           else if (ctx.accept.has(it.idx)) ok = nameish(prev) || nameish(next) || (alone && it.idx !== 0);
           else {
             // قفزة لقدّام: لازم يكون جنبه اسم متسلسل معه (عشان "صدق الله العظيم"
             // و"لا حول ولا قوة إلا بالله العلي العظيم" ما ينحسبوا)
-            ok = (isName(prev) && Math.abs(prev.idx - it.idx) === 1) ||
-                 (isName(next) && Math.abs(next.idx - it.idx) === 1);
+            ok = seq;
           }
         } else {
           ok = isName(prev) || isName(next) || alone;
