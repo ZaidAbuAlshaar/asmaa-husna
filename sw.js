@@ -1,6 +1,6 @@
 // النت أولاً (عشان التحديثات توصل)، والكاش احتياط لو النت ضعيف.
-const CACHE = 'asmaa-v3'; // غيّر الرقم مع كل نسخة جديدة
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/match.js', 'js/names.js',
+const CACHE = 'asmaa-v4'; // غيّر الرقم مع كل نسخة جديدة
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/match.js', 'js/push.js', 'js/names.js',
   'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -25,4 +25,28 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => caches.match(req).then((r) => r || caches.match('index.html')))
   );
+});
+
+// ---------- التذكير اليومي ----------
+// iOS بيلغي الاشتراك إذا وصل إشعار وما انعرض — فبنعرض إشي دايماً حتى لو الرسالة خربانة.
+self.addEventListener('push', (e) => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data ? e.data.text() : '' }; }
+  const title = m.title || 'الأسماء الحسنى';
+  e.waitUntil(self.registration.showNotification(title, {
+    body: m.body || 'كمّل حفظ أسماء الله الحسنى اليوم.',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    lang: 'ar', dir: 'rtl',
+    tag: m.tag || 'daily',
+    data: { url: m.url || self.registration.scope },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    const c = cs.find((x) => x.url.startsWith(self.registration.scope));
+    return c ? c.focus() : self.clients.openWindow(url);
+  }));
 });

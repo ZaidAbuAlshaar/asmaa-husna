@@ -1,5 +1,6 @@
 ﻿import { NAMES, PAIRS } from './names.js';
 import { Session, tokenize, normalize } from './match.js';
+import { pushState, enablePush, disablePush, testPush, notePractice, resyncOnOpen, pushDev } from './push.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY = 'asmaa-husna:v1';
@@ -36,6 +37,7 @@ const session = new Session(saved.session, {
     lastProgress = Date.now();
     hintLevel = 0;
     persist();
+    notePractice(session.revealed.size);
     paint(k);
     milestone();
     if (session.finishedAt) finish();
@@ -389,7 +391,7 @@ $('stop-go').onclick = () => {
 };
 
 // ---------- الخيارات ----------
-$('btn-menu').onclick = () => { $('menu').hidden = false; };
+$('btn-menu').onclick = () => { $('menu').hidden = false; paintPush(); };
 $('m-close').onclick = () => { $('menu').hidden = true; };
 $('m-peek').onclick = () => {
   $('menu').hidden = true;
@@ -417,6 +419,68 @@ $('m-test').onclick = () => {
   status('');
 };
 
+// ---------- التذكير اليومي ----------
+const PUSH_TEXT = {
+  on: 'التذكير شغّال: رسالة كل يوم الساعة ٩ بالليل، إلا إذا حفظت بهداك اليوم.',
+  off: 'رسالة تشجيع كل يوم الساعة ٩ بالليل، إلا إذا حفظت بهداك اليوم.',
+  install: 'عشان يوصلك التذكير، لازم تضيف التطبيق عالشاشة الرئيسية: من Safari اكبس زر المشاركة ⬆︎ ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.',
+  denied: 'الإشعارات مسكّرة لهاد التطبيق. فعّلها من الإعدادات ← الإشعارات ← الأسماء الحسنى، وارجع هون.',
+  unsupported: 'هاد المتصفح ما بيدعم الإشعارات. على الآيفون بدها iOS ١٦٫٤ أو أحدث.',
+};
+let pushBusy = false, pushNow = 'unsupported';
+function pushMsg(text, cls = '') {
+  const el = $('push-msg');
+  el.textContent = text;
+  el.className = 'msg' + (cls ? ' ' + cls : '');
+}
+async function paintPush(note) {
+  const s = pushNow = await pushState().catch(() => 'unsupported');
+  const b = $('m-push');
+  b.hidden = s === 'unsupported' || s === 'denied' || s === 'install';
+  b.textContent = s === 'on' ? 'وقّف التذكير' : 'فعّل التذكير اليومي';
+  b.classList.toggle('btn-gold', s === 'off');
+  $('m-push-test').hidden = s !== 'on';
+  if (note) pushMsg(note[0], note[1]);
+  else pushMsg(PUSH_TEXT[s], s === 'on' ? 'ok' : '');
+  return s;
+}
+$('m-push').onclick = async () => {
+  if (pushBusy) return;
+  // بدون await قبل طلب الإذن: iOS بيقبل الطلب بس إذا طلع مباشرة من الكبسة
+  const s = pushNow;
+  if (s === 'install' || s === 'denied' || s === 'unsupported') return paintPush();
+  pushBusy = true;
+  try {
+    if (s === 'on') {
+      pushMsg('لحظة…');
+      await disablePush();
+      await paintPush(['وقّفنا التذكير. بتقدر ترجّعه وقت ما بدك.', '']);
+    } else {
+      pushMsg('وافق على الإشعارات لما يسألك التلفون…');
+      const r = await enablePush(() => session.revealed.size);
+      if (r.ok) await paintPush(['تمام! التذكير شغّال. جرّب إشعار هسّا لتتأكد.', 'ok']);
+      else if (r.why === 'denied') await paintPush();
+      else if (r.why === 'dismissed') await paintPush(['ما وافقت على الإذن. اكبس مرة ثانية لما تكون جاهز.', '']);
+      else await paintPush(['ما قدرنا نوصل للسيرفر. تأكد من النت وجرّب مرة ثانية.', 'bad']);
+    }
+  } catch (e) {
+    await paintPush(['صار خطأ: ' + String(e && e.message || e).slice(0, 80), 'bad']);
+  } finally { pushBusy = false; }
+};
+$('m-push-test').onclick = async () => {
+  if (pushBusy) return;
+  pushBusy = true;
+  pushMsg('بعتنا… استنى ثواني.');
+  try {
+    const r = await testPush(() => session.revealed.size);
+    if (r.ok) pushMsg('وصل؟ لازم يطلع إشعار خلال ثواني (حتى لو التطبيق مفتوح).', 'ok');
+    else if (r.why === 'wait') pushMsg('استنى ٢٠ ثانية بين كل تجربة والثانية.');
+    else pushMsg('السيرفر ما قدر يبعت. وقّف التذكير وفعّله من جديد.', 'bad');
+  } catch {
+    pushMsg('ما قدرنا نوصل للسيرفر. تأكد من النت.', 'bad');
+  } finally { pushBusy = false; }
+};
+
 function restartAll() {
   stopRec();
   session.load(null);
@@ -425,6 +489,7 @@ function restartAll() {
   hideHint();
   $('reminder').classList.remove('show');
   persist();
+  notePractice(0, false);
   paint();
   namesEl.scrollTop = 0;
   setManual(manual);
@@ -464,6 +529,7 @@ if (new URLSearchParams(location.search).has('sim')) {
   });
   window.__say = simSay;
   window.__session = session;
+  pushDev(true);
 }
 
 // ---------- البداية ----------
@@ -478,6 +544,7 @@ else {
   }
 }
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+resyncOnOpen(session.revealed.size);
