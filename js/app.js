@@ -1,0 +1,403 @@
+﻿import { NAMES, PAIRS } from './names.js';
+import { Session, tokenize, normalize } from './match.js';
+
+const $ = (id) => document.getElementById(id);
+const KEY = 'asmaa-husna:v1';
+const AR = '٠١٢٣٤٥٦٧٨٩';
+const toAr = (n) => String(n).replace(/\d/g, (d) => AR[d]);
+const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+// ---------- التذكيرات (كلها بمصدرها) ----------
+const REMINDERS = [
+  ['﴿وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا﴾', 'الأعراف ١٨٠'],
+  ['«إنّ لله تسعةً وتسعين اسماً، مئةً إلا واحداً، مَن أحصاها دخل الجنة»', 'البخاري ومسلم'],
+  ['﴿اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ ۖ لَهُ الْأَسْمَاءُ الْحُسْنَىٰ﴾', 'طه ٨'],
+  ['﴿قُلِ ادْعُوا اللَّهَ أَوِ ادْعُوا الرَّحْمَٰنَ ۖ أَيًّا مَّا تَدْعُوا فَلَهُ الْأَسْمَاءُ الْحُسْنَىٰ﴾', 'الإسراء ١١٠'],
+  ['﴿هُوَ اللَّهُ الْخَالِقُ الْبَارِئُ الْمُصَوِّرُ ۖ لَهُ الْأَسْمَاءُ الْحُسْنَىٰ﴾', 'الحشر ٢٤'],
+];
+
+function countPhrase(n) {
+  if (n === 1) return 'باسمٍ واحد';
+  if (n === 2) return 'باسمين';
+  if (n <= 10) return `بـ ${toAr(n)} أسماء`;
+  return `بـ ${toAr(n)} اسماً`;
+}
+
+// ---------- الحالة ----------
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { saved = {}; }
+let slipIdx = new Set(saved.slipIdx || []);
+let hintLevel = 0, lastProgress = Date.now(), lastTarget = -1, reminderI = saved.reminderI || 0;
+
+const session = new Session(saved.session, {
+  reveal(k, { slip }) {
+    if (slip) slipIdx.add(k);
+    lastProgress = Date.now();
+    hintLevel = 0;
+    persist();
+    paint(k);
+    milestone();
+    if (session.finishedAt) finish();
+  },
+  wrong(word) {
+    persist();
+    showStop(word);
+  },
+});
+
+function persist() {
+  localStorage.setItem(KEY, JSON.stringify({
+    session: session.dump(), slipIdx: [...slipIdx], introDone: saved.introDone, reminderI,
+  }));
+}
+
+// ---------- الرسم ----------
+const namesEl = $('names');
+const beadsEl = $('beads');
+const nodes = NAMES.map((x, i) => {
+  const s = document.createElement('span');
+  s.className = 'nm';
+  const t = document.createElement('span');
+  t.className = 't';
+  t.textContent = x.n;
+  s.appendChild(t);
+  s.dataset.i = i;
+  namesEl.appendChild(s);
+  namesEl.appendChild(document.createTextNode(' '));
+  return s;
+});
+const beads = NAMES.map(() => { const b = document.createElement('i'); beadsEl.appendChild(b); return b; });
+
+function paint(fresh = -1) {
+  const t = session.target();
+  NAMES.forEach((_, i) => {
+    const on = session.revealed.has(i);
+    const miss = !on && i < session.lastSaid;
+    const n = nodes[i];
+    n.classList.toggle('hid', !on);
+    n.classList.toggle('cur', i === t);
+    n.classList.toggle('miss', miss && i !== t);
+    n.classList.toggle('slip', on && slipIdx.has(i));
+    n.setAttribute('aria-hidden', on ? 'false' : 'true');
+    beads[i].className = on ? 'on' : (i === t ? 'cur' : (miss ? 'miss' : ''));
+  });
+  if (fresh >= 0) {
+    nodes[fresh].classList.add('fresh');
+    setTimeout(() => nodes[fresh].classList.remove('fresh'), 1400);
+  }
+  const c = session.revealed.size;
+  $('count').textContent = `${toAr(c)} / ٩٩`;
+  $('slips').textContent = `لخبطة بالترتيب: ${toAr(session.slips)}`;
+  $('reached').textContent = c ? `وصلت لهون، أثنيت على الله ${countPhrase(c)}` : '';
+  if (t !== lastTarget && t >= 0) {
+    lastTarget = t;
+    hideHint();
+    nodes[t].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+}
+
+function milestone() {
+  const c = session.revealed.size;
+  let extra = '';
+  if (c === 33) extra = 'ثلث المسبحة';
+  else if (c === 66) extra = 'ثلثين المسبحة';
+  if (c % 10 !== 0 && !extra) return;
+  const [txt, ref] = REMINDERS[reminderI % REMINDERS.length];
+  reminderI++;
+  persist();
+  const el = $('reminder');
+  el.innerHTML = (extra ? `${extra}: ` : '') + `${txt}<span class="ref">${ref}</span>`;
+  el.classList.add('show');
+  clearTimeout(milestone.t);
+  milestone.t = setTimeout(() => el.classList.remove('show'), 9000);
+}
+
+// ---------- التلميحات ----------
+const stripMarks = (s) => s.replace(/[ً-ٰٟ]/g, '');
+function hintHtml(t, level) {
+  const name = stripMarks(NAMES[t].n);
+  const core = name.startsWith('ال') ? name.slice(2) : name;
+  const first = core[0];
+  const parts = [];
+  if (level >= 1) {
+    parts.push(`بيبلش بـ «${first}»`);
+    if (!core.includes(' ')) parts.push(`${toAr(core.length)} أحرف بعد «ال»`);
+    const p = PAIRS[t];
+    if (p !== undefined) parts.push(`مقابل «${NAMES[p].n}» اللي قبله`);
+  }
+  let html = parts.join('، ');
+  if (level === 2) html += `<br>أوّله <b>${name.startsWith('ال') ? 'ال' : ''}${core.slice(0, 2)}…</b>`;
+  if (level >= 3) html = `<b>${NAMES[t].n}</b>`;
+  return html;
+}
+function showHint(level) {
+  const t = session.target();
+  if (t < 0) return;
+  if (level > hintLevel) { session.hints++; persist(); }
+  hintLevel = Math.max(hintLevel, level);
+  $('hint-text').innerHTML = hintHtml(t, hintLevel);
+  $('hint').hidden = false;
+}
+function hideHint() { $('hint').hidden = true; hintLevel = 0; }
+
+setInterval(() => {
+  if (!want || overlayOpen()) return;
+  const idle = (Date.now() - lastProgress) / 1000;
+  if (idle > 8 && hintLevel < 1) showHint(1);
+  else if (idle > 16 && hintLevel < 2) showHint(2);
+}, 1000);
+
+$('btn-hint').onclick = () => showHint(Math.min(hintLevel + 1, 2));
+$('btn-show').onclick = () => showHint(3);
+
+// ---------- التعرّف على الصوت ----------
+let rec = null, want = false, sid = 0, mode = 'main', restarts = [], wakeLock = null;
+
+function status(text, bad = false) {
+  const el = mode === 'test' ? $('intro-msg') : $('status');
+  el.textContent = text;
+  el.classList.toggle('bad', bad);
+  if (mode === 'test') el.classList.toggle('ok', !bad && !!text);
+}
+
+function micProblem(code) {
+  const sa = isStandalone();
+  const msgs = {
+    unsupported: sa
+      ? 'التعرّف على الصوت مش شغّال من الأيقونة على هاد الجهاز. افتح الموقع من Safari.'
+      : 'هاد المتصفح ما بيدعم التعرّف على الصوت. افتحه من Safari على الآيفون.',
+    'not-allowed': sa
+      ? 'المايك مش مسموح بالتطبيق المثبّت. افتح الموقع من Safari، وتأكد إن الإملاء (Dictation) شغّال بالإعدادات.'
+      : 'اسمح للمايك والتعرّف على الكلام من الإعدادات، وتأكد إن الإملاء (Dictation) شغّال.',
+    'service-not-allowed': sa
+      ? 'التعرّف على الصوت مقفول هون. افتح الموقع من Safari، وتأكد إن الإملاء (Dictation) شغّال.'
+      : 'التعرّف على الصوت مقفول. شغّل الإملاء (Dictation) من الإعدادات > عام > لوحة المفاتيح.',
+    network: 'محتاج إنترنت عشان يسمعك.',
+    'audio-capture': 'ما لقيت مايك شغّال.',
+    nostart: sa
+      ? 'المايك ما اشتغل. جرّب تفتح الموقع من Safari.'
+      : 'المايك ما اشتغل. سكّر الصفحة وافتحها مرة ثانية.',
+    loop: 'المايك عم يفصل كثير. اكبس المايك لتكمل.',
+  };
+  status(msgs[code] || 'صار خلل بالمايك. اكبس مرة ثانية.', true);
+}
+
+function startRec() {
+  if (!SR) { micProblem('unsupported'); return; }
+  want = true;
+  const my = ++sid;
+  session.resetStreams();
+  let started = false;
+  const r = new SR();
+  r.lang = 'ar-SA';
+  r.continuous = true;
+  r.interimResults = true;
+  r.maxAlternatives = 1;
+  r.onstart = () => { started = true; if (my === sid) { setMicUI(true); status(mode === 'test' ? 'بسمعك… احكي' : 'بسمعك…'); } };
+  r.onaudiostart = () => { started = true; };
+  r.onresult = (e) => {
+    if (my !== sid) return;
+    restarts = [];
+    if (mode === 'test') return onTestResult(e);
+    let tail = '';
+    for (let i = 0; i < e.results.length; i++) {
+      const tr = e.results[i][0].transcript;
+      tail = tr;
+      session.feed(`${my}:${i}`, tr, e.results[i].isFinal);
+      if (!want) break; // وقف بسبب اسم غلط
+    }
+    $('heard').textContent = tail.split(/\s+/).slice(-6).join(' ');
+  };
+  r.onerror = (e) => {
+    if (my !== sid) return;
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    want = false;
+    micProblem(e.error);
+  };
+  r.onend = () => {
+    if (my !== sid) return;
+    rec = null;
+    if (want) {
+      const now = Date.now();
+      restarts = restarts.filter((x) => now - x < 15000);
+      restarts.push(now);
+      if (restarts.length > 6) { want = false; setMicUI(false); micProblem('loop'); return; }
+      setTimeout(() => { if (want && my === sid) startRec(); }, 200);
+    } else setMicUI(false);
+  };
+  rec = r;
+  try { r.start(); } catch (err) { want = false; setMicUI(false); micProblem('nostart'); return; }
+  setTimeout(() => { if (my === sid && !started && want) { stopRec(); micProblem('nostart'); } }, 7000);
+}
+
+function stopRec() {
+  want = false;
+  sid++;
+  try { rec && rec.abort(); } catch {}
+  rec = null;
+  setMicUI(false);
+}
+
+async function setMicUI(on) {
+  $('btn-mic').classList.toggle('on', on);
+  if (!on && mode === 'main' && !$('status').classList.contains('bad')) status('اكبس المايك لتكمل');
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+
+$('btn-mic').onclick = () => {
+  if (want) { stopRec(); status('وقّفت. اكبس لتكمل'); }
+  else { lastProgress = Date.now(); status(''); startRec(); }
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && want) stopRec();
+});
+
+// ---------- تجربة المايك ----------
+function onTestResult(e) {
+  let txt = '';
+  for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + ' ';
+  txt = txt.trim();
+  const el = $('heard-test');
+  el.textContent = txt || '…';
+  el.classList.add('live');
+  const toks = tokenize(txt);
+  const gotNames = ['الرحمن', 'الرحيم'].map(normalize).filter((w) => toks.includes(w)).length;
+  if (gotNames === 2) status('سامعك منيح وكاتبها صح. جاهز؟');
+  else if (toks.length >= 2) status('سامعك. إذا الكلام مكتوب صح، ابدأ.');
+  if (toks.length >= 2) $('btn-start').hidden = false;
+}
+
+$('btn-test').onclick = () => {
+  mode = 'test';
+  $('heard-test').textContent = '…';
+  stopRec();
+  startRec();
+};
+
+$('btn-start').onclick = () => {
+  stopRec();
+  saved.introDone = true;
+  persist();
+  goMain(true);
+};
+
+function goMain(autoStart) {
+  mode = 'main';
+  $('intro').hidden = true;
+  $('main').hidden = false;
+  paint();
+  const t = session.target();
+  if (t >= 0) setTimeout(() => nodes[t].scrollIntoView({ block: 'center' }), 50);
+  if (autoStart) { lastProgress = Date.now(); startRec(); }
+}
+
+// ---------- اسم غلط ----------
+function overlayOpen() { return !$('stop').hidden || !$('menu').hidden || !$('done').hidden; }
+
+function showStop(word) {
+  stopRec();
+  const t = session.target();
+  $('stop-word').textContent = word;
+  $('stop-target').textContent = t >= 0 ? NAMES[t].n : '';
+  $('stop-target').classList.add('blur');
+  $('stop-hint').textContent = t >= 0 ? hintHtml(t, 1).replace(/<[^>]+>/g, '') : '';
+  $('stop').hidden = false;
+  if (navigator.vibrate) navigator.vibrate(120);
+}
+$('stop-show').onclick = () => {
+  if ($('stop-target').classList.contains('blur')) { session.hints++; persist(); }
+  $('stop-target').classList.remove('blur');
+};
+$('stop-go').onclick = () => {
+  $('stop').hidden = true;
+  lastProgress = Date.now();
+  startRec();
+};
+
+// ---------- الخيارات ----------
+$('btn-menu').onclick = () => { $('menu').hidden = false; };
+$('m-close').onclick = () => { $('menu').hidden = true; };
+$('m-peek').onclick = () => {
+  $('menu').hidden = true;
+  session.hints++; persist();
+  namesEl.classList.add('peek');
+  setTimeout(() => namesEl.classList.remove('peek'), 5000);
+};
+$('m-restart').onclick = () => {
+  if (!confirm('تبدأ من الأول؟ رح تتغبّش كل الأسماء مرة ثانية.')) return;
+  restartAll();
+  $('menu').hidden = true;
+};
+$('m-test').onclick = () => {
+  $('menu').hidden = true;
+  stopRec();
+  mode = 'test';
+  $('main').hidden = true;
+  $('intro').hidden = false;
+  $('btn-start').hidden = true;
+  $('heard-test').textContent = '…';
+  $('heard-test').classList.remove('live');
+  status('');
+};
+
+function restartAll() {
+  stopRec();
+  session.load(null);
+  slipIdx = new Set();
+  lastTarget = -1;
+  hideHint();
+  $('reminder').classList.remove('show');
+  persist();
+  paint();
+  namesEl.scrollTop = 0;
+  status('اكبس المايك لتبدأ');
+}
+
+// ---------- الختمة ----------
+function fmtDur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(s / 60), r = s % 60;
+  return `${toAr(m)}:${toAr(String(r).padStart(2, '0'))}`;
+}
+function finish() {
+  stopRec();
+  const dur = session.finishedAt && session.startedAt ? session.finishedAt - session.startedAt : 0;
+  $('done-stats').innerHTML = `
+    <div><b>${fmtDur(dur)}</b>المدة</div>
+    <div><b>${toAr(session.slips)}</b>لخبطة بالترتيب</div>
+    <div><b>${toAr(session.hints)}</b>تلميحات</div>
+    <div><b>${toAr(session.wrongs)}</b>أسماء غلط</div>`;
+  setTimeout(() => { $('done').hidden = false; }, 1200);
+}
+$('done-again').onclick = () => { $('done').hidden = true; restartAll(); };
+$('done-close').onclick = () => { $('done').hidden = true; };
+
+// ---------- وضع المحاكاة (للتجربة بدون مايك): ?sim ----------
+let simN = 0;
+function simSay(text) {
+  const toks = text.trim().split(/\s+/);
+  const key = `sim:${++simN}`;
+  for (let n = 1; n <= toks.length; n++) session.feed(key, toks.slice(0, n).join(' '), n === toks.length);
+  $('heard').textContent = text;
+}
+if (new URLSearchParams(location.search).has('sim')) {
+  $('sim').hidden = false;
+  $('sim-in').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.value.trim()) { simSay(e.target.value); e.target.value = ''; }
+  });
+  window.__say = simSay;
+  window.__session = session;
+}
+
+// ---------- البداية ----------
+if (saved.introDone) goMain(false);
+else { mode = 'test'; if (!SR) micProblem('unsupported'); }
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

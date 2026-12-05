@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0F1A17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="الأسماء الحسنى">
+<title>الأسماء الحسنى</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Noto+Kufi+Arabic:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- شاشة البداية: تجربة المايك -->
+<section id="intro" class="screen">
+  <div class="intro-inner">
+    <h1 class="title">الأسماء الحسنى</h1>
+    <p class="verse">﴿وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا﴾<span class="ref">الأعراف ١٨٠</span></p>
+    <ol class="steps">
+      <li>اكبس «جرّب المايك» واسمح للمايك.</li>
+      <li>قول «بسم الله الرحمن الرحيم» وتأكد إنه كتبها صح.</li>
+      <li>بعدها ابدأ قول الأسماء ورا بعض، وكل اسم بتقوله بيوضح بمكانه.</li>
+    </ol>
+    <div id="heard-test" class="heard-test" aria-live="polite">…</div>
+    <div id="intro-msg" class="msg" aria-live="polite"></div>
+    <div class="intro-actions">
+      <button id="btn-test" class="btn btn-gold">جرّب المايك</button>
+      <button id="btn-start" class="btn" hidden>ابدأ الحفظ</button>
+    </div>
+  </div>
+</section>
+
+<!-- شاشة الحفظ -->
+<section id="main" class="screen" hidden>
+  <header class="top">
+    <div class="row">
+      <span class="brand">الأسماء الحسنى</span>
+      <span id="count" class="count">٠ / ٩٩</span>
+    </div>
+    <div class="row sub">
+      <span id="slips">لخبطة بالترتيب: ٠</span>
+      <button id="btn-menu" class="link" aria-label="خيارات">خيارات</button>
+    </div>
+    <div id="beads" class="beads" aria-hidden="true"></div>
+  </header>
+
+  <main id="names" class="names" aria-label="الأسماء"></main>
+
+  <div id="reached" class="reached" aria-live="polite"></div>
+  <div id="reminder" class="reminder" aria-live="polite"></div>
+
+  <div id="hint" class="hint" hidden aria-live="polite">
+    <div class="hint-label">تلميح</div>
+    <div id="hint-text" class="hint-text"></div>
+  </div>
+
+  <footer class="bottom">
+    <button id="btn-hint" class="btn small">تلميح</button>
+    <div class="mic-wrap">
+      <button id="btn-mic" class="mic" aria-label="المايك"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+      <div id="status" class="status">اكبس المايك لتبدأ</div>
+    </div>
+    <button id="btn-show" class="btn small">ورجيني</button>
+  </footer>
+  <div id="heard" class="heard" aria-hidden="true"></div>
+  <div id="sim" class="sim" hidden>
+    <input id="sim-in" placeholder="اكتب كأنك بتحكي ثم Enter" dir="rtl">
+  </div>
+</section>
+
+<!-- اسم غلط -->
+<section id="stop" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="stop-title">
+  <div class="sheet">
+    <div id="stop-title" class="stop-title">وقف</div>
+    <div class="stop-heard">سمعت «<span id="stop-word"></span>»</div>
+    <div class="muted">هاد مش من قائمة الـ٩٩ اللي بتحفظها</div>
+    <div class="sep"></div>
+    <div class="muted">الاسم اللي عليه الدور</div>
+    <div id="stop-target" class="stop-target blur"></div>
+    <div id="stop-hint" class="muted"></div>
+    <div class="sheet-actions">
+      <button id="stop-show" class="btn">ورجيني الاسم</button>
+      <button id="stop-go" class="btn btn-gold">كمّل</button>
+    </div>
+    <div class="muted small-note">ما فهمني صح؟ اكبس «كمّل» وبتكمّل عادي.</div>
+  </div>
+</section>
+
+<!-- خيارات -->
+<section id="menu" class="overlay" hidden role="dialog" aria-modal="true">
+  <div class="sheet">
+    <button id="m-peek" class="btn wide">ورجيني كل الأسماء (٥ ثواني)</button>
+    <button id="m-restart" class="btn wide">ابدأ من الأول</button>
+    <button id="m-test" class="btn wide">جرّب المايك مرة ثانية</button>
+    <button id="m-close" class="btn btn-gold wide">رجوع</button>
+    <p class="muted small-note">القائمة: الرواية المشهورة عند الترمذي (٩٩ اسماً مع لفظ الجلالة). تقدّمك محفوظ على هاد التلفون بس.</p>
+  </div>
+</section>
+
+<!-- الختمة -->
+<section id="done" class="overlay" hidden role="dialog" aria-modal="true">
+  <div class="sheet">
+    <div class="done-title">أتممت الأسماء التسعة والتسعين</div>
+    <p class="hadith">«إنّ لله تسعةً وتسعين اسماً، مئةً إلا واحداً، مَن أحصاها دخل الجنة»<span class="ref">البخاري ومسلم</span></p>
+    <div id="done-stats" class="stats"></div>
+    <div class="sheet-actions">
+      <button id="done-again" class="btn btn-gold">من جديد</button>
+      <button id="done-close" class="btn">رجوع</button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
